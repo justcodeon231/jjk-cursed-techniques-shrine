@@ -82,7 +82,11 @@ export class GameEngine {
   private readonly slotDomain: HTMLElement | null;
   private readonly btnMaxDomain: HTMLElement | null;
   private readonly btnToggleSound: HTMLElement | null;
+  private readonly btnFullscreen: HTMLButtonElement | null;
+  private readonly btnTitleFullscreen: HTMLButtonElement | null;
+  private readonly fullscreenToast: HTMLElement | null;
   private readonly gameOverStats: HTMLElement;
+  private toastTimer: number | null = null;
 
   constructor() {
     const canvas = document.getElementById('webgl-canvas') as HTMLCanvasElement | null;
@@ -171,9 +175,15 @@ export class GameEngine {
     this.slotDomain = document.getElementById('slot-domain');
     this.btnMaxDomain = document.getElementById('btn-max-domain');
     this.btnToggleSound = document.getElementById('btn-toggle-sound');
+    this.btnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement | null;
+    this.btnTitleFullscreen = document.getElementById(
+      'btn-title-fullscreen',
+    ) as HTMLButtonElement | null;
+    this.fullscreenToast = document.getElementById('fullscreen-toast');
     this.gameOverStats = this.mustGet('gameover-stats');
 
     this.bindUi();
+    this.syncFullscreenUi();
     this.exposeDiagnostics();
 
     // Populate background arena for lively title screen
@@ -181,6 +191,15 @@ export class GameEngine {
     this.cameraCtrl.reset(0, this.player.position);
 
     window.addEventListener('resize', () => this.onResize());
+    window.visualViewport?.addEventListener('resize', () => this.onResize());
+    document.addEventListener('fullscreenchange', () => {
+      this.syncFullscreenUi();
+      this.onResize();
+    });
+    document.addEventListener('webkitfullscreenchange', () => {
+      this.syncFullscreenUi();
+      this.onResize();
+    });
     this.lastTime = performance.now();
     this.loop(this.lastTime);
   }
@@ -224,6 +243,17 @@ export class GameEngine {
       }
     });
 
+    this.btnFullscreen?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.audio.unlock();
+      void this.toggleFullscreen();
+    });
+    this.btnTitleFullscreen?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.audio.unlock();
+      void this.toggleFullscreen();
+    });
+
     // Sandbox tappable quick-bar
     document.getElementById('btn-spawn-grunt')?.addEventListener('click', () => {
       this.enemies.spawnInFront('grunt', this.player.position, this.cameraCtrl.getHorizontalForward(), 8.5);
@@ -243,6 +273,78 @@ export class GameEngine {
     document.getElementById('btn-clear-curses')?.addEventListener('click', () => {
       this.enemies.clearLiveNonDummies();
     });
+  }
+
+  private isFullscreen(): boolean {
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    return Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+  }
+
+  private syncFullscreenUi(): void {
+    const active = this.isFullscreen();
+    document.body.classList.toggle('is-fullscreen', active);
+    if (this.btnFullscreen) {
+      this.btnFullscreen.textContent = active ? '✕ Exit' : '⛶ Full';
+      this.btnFullscreen.setAttribute('aria-pressed', String(active));
+    }
+    if (this.btnTitleFullscreen) {
+      this.btnTitleFullscreen.textContent = active ? '✕ Exit Full Screen' : '⛶ Enter Full Screen';
+    }
+  }
+
+  private showFullscreenToast(message: string): void {
+    if (!this.fullscreenToast) return;
+    this.fullscreenToast.textContent = message;
+    this.fullscreenToast.classList.remove('hidden');
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.fullscreenToast?.classList.add('hidden');
+      this.toastTimer = null;
+    }, 3600);
+  }
+
+  private async toggleFullscreen(): Promise<void> {
+    const doc = document as Document & {
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+
+    try {
+      if (this.isFullscreen()) {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      } else {
+        if (root.requestFullscreen) {
+          // navigationUI: 'hide' hides Android system nav & status bars completely
+          await root.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
+        } else if (root.webkitRequestFullscreen) {
+          await root.webkitRequestFullscreen();
+        } else {
+          window.scrollTo(0, 1);
+          this.showFullscreenToast(
+            'Fullscreen API unavailable in this browser. Use "Add to Home Screen" for full screen.',
+          );
+          return;
+        }
+      }
+    } catch {
+      // Fallback without options object if older browser rejects navigationUI option
+      try {
+        if (!this.isFullscreen() && root.requestFullscreen) {
+          await root.requestFullscreen();
+        }
+      } catch {
+        this.showFullscreenToast('Fullscreen was blocked by the browser. Tap again to retry.');
+      }
+    } finally {
+      this.syncFullscreenUi();
+      this.onResize();
+    }
   }
 
   private toggleSandboxPower(): void {

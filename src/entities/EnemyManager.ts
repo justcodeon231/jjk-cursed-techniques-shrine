@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { Enemy, type EnemyKind } from './Enemy';
 
 /**
- * Manages Cursed Spirit wave spawning (Wave Survival) and training dummies /
- * on-demand spawning (Sandbox Dojo).
+ * Manages Wave Survival escalation (including Adapting Special-Grade Bosses every 3rd wave,
+ * pausing between waves for Binding Vow selection) and Sandbox Dojo spawners.
  */
 export class EnemyManager {
   public readonly enemies: Enemy[] = [];
@@ -11,14 +11,15 @@ export class EnemyManager {
   private readonly labelsContainer: HTMLElement | null;
 
   public wave = 1;
+  private awaitingVow = false;
   private waveDelayTimer = 0;
 
   constructor(private readonly scene: THREE.Scene) {
     this.labelsContainer = document.getElementById('world-labels');
   }
 
-  public spawn(kind: EnemyKind, pos: THREE.Vector3): Enemy {
-    const enemy = new Enemy(`curse_${this.nextId++}`, kind, pos, this.labelsContainer);
+  public spawn(kind: EnemyKind, pos: THREE.Vector3, hpScale = 1): Enemy {
+    const enemy = new Enemy(`curse_${this.nextId++}`, kind, pos, this.labelsContainer, hpScale);
     this.enemies.push(enemy);
     this.scene.add(enemy.group);
     return enemy;
@@ -39,6 +40,7 @@ export class EnemyManager {
     }
     this.enemies.length = 0;
     this.waveDelayTimer = 0;
+    this.awaitingVow = false;
   }
 
   public clearLiveNonDummies(): void {
@@ -55,9 +57,7 @@ export class EnemyManager {
   public setupSandbox(): void {
     this.clearAll();
     this.wave = 0;
-    // Close-range Armored Dummy right ahead so Cleave touch-and-hold is immediately reachable
     this.spawn('armored_dummy', new THREE.Vector3(0, 0, -0.4));
-    // Ranged targets for Dismantle flying slash practice
     this.spawn('dummy', new THREE.Vector3(-5.8, 0, -7.2));
     this.spawn('armored_dummy', new THREE.Vector3(5.8, 0, -7.2));
     this.spawn('dummy', new THREE.Vector3(0, 0, -14.5));
@@ -66,33 +66,44 @@ export class EnemyManager {
   public startWaveSurvival(): void {
     this.clearAll();
     this.wave = 1;
+    this.awaitingVow = false;
     this.spawnWave(1);
   }
 
-  private spawnWave(waveNum: number): void {
-    const gruntCount = 3 + Math.min(6, waveNum);
-    const armoredCount = waveNum >= 1 ? Math.min(4, Math.ceil(waveNum * 0.65)) : 0;
-    const agileCount = waveNum >= 2 ? Math.min(4, waveNum - 1) : 0;
+  public startNextWaveAfterVow(): void {
+    this.awaitingVow = false;
+    this.wave++;
+    this.spawnWave(this.wave);
+  }
 
-    const place = (kind: EnemyKind, idx: number, total: number, radius: number) => {
+  private spawnWave(waveNum: number): void {
+    const isBossWave = waveNum % 3 === 0;
+    const place = (kind: EnemyKind, idx: number, total: number, radius: number, hpScale = 1) => {
       const angle = (idx / Math.max(1, total)) * Math.PI * 2 + Math.random() * 0.4;
       const pos = new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius - 4);
       pos.x = Math.max(-28, Math.min(28, pos.x));
       pos.z = Math.max(-28, Math.min(28, pos.z));
-      this.spawn(kind, pos);
+      this.spawn(kind, pos, hpScale);
     };
+
+    if (isBossWave) {
+      const bossScale = 1 + (Math.floor(waveNum / 3) - 1) * 0.35;
+      this.spawn('boss', new THREE.Vector3(0, 0, -16), bossScale);
+      for (let i = 0; i < 2; i++) place('agile', i, 2, 16);
+      return;
+    }
+
+    const gruntCount = 3 + Math.min(6, waveNum);
+    const armoredCount = Math.min(4, Math.ceil(waveNum * 0.6));
+    const agileCount = waveNum >= 2 ? Math.min(4, waveNum - 1) : 0;
 
     for (let i = 0; i < gruntCount; i++) place('grunt', i, gruntCount, 15 + Math.random() * 5);
     for (let i = 0; i < armoredCount; i++) place('armored', i, armoredCount, 19 + Math.random() * 4);
     for (let i = 0; i < agileCount; i++) place('agile', i, agileCount, 17 + Math.random() * 5);
   }
 
-  public getLivingEnemyCount(): number {
-    let count = 0;
-    for (const e of this.enemies) {
-      if (e.isAlive && !e.isDummy) count++;
-    }
-    return count;
+  public isEnemyStrikingNear(playerPos: THREE.Vector3): boolean {
+    return this.enemies.some((e) => e.isTelegraphingNear(playerPos));
   }
 
   public update(
@@ -101,7 +112,7 @@ export class EnemyManager {
     playerPos: THREE.Vector3,
     arenaHalfSize: number,
     onAttackPlayer: (dmg: number) => void,
-    onWaveCleared: (newWave: number) => void,
+    onWaveCleared: (clearedWave: number) => void,
   ): void {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -113,13 +124,12 @@ export class EnemyManager {
       }
     }
 
-    if (mode === 'survival') {
+    if (mode === 'survival' && !this.awaitingVow) {
       if (this.enemies.length === 0) {
         this.waveDelayTimer += dt;
-        if (this.waveDelayTimer >= 1.4) {
+        if (this.waveDelayTimer >= 0.9) {
           this.waveDelayTimer = 0;
-          this.wave++;
-          this.spawnWave(this.wave);
+          this.awaitingVow = true;
           onWaveCleared(this.wave);
         }
       }

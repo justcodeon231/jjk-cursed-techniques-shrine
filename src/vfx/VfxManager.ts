@@ -56,6 +56,9 @@ export class VfxManager implements TechniqueVfxHooks {
   private readonly cleavePalmOrb: THREE.Mesh;
   private readonly cleaveLineMat: THREE.LineBasicMaterial;
 
+  private readonly worldTelegraph: THREE.Mesh;
+  private readonly worldTelegraphMat: THREE.MeshBasicMaterial;
+
   private readonly shrineGroup = new THREE.Group();
   private readonly shrineRing: THREE.Mesh;
   private shrineTargetY = 0;
@@ -64,10 +67,11 @@ export class VfxManager implements TechniqueVfxHooks {
   private readonly impactFlashEl: HTMLElement | null;
   private readonly domainBannerEl: HTMLElement | null;
   private readonly domainVignetteEl: HTMLElement | null;
+  private readonly chantBannerEl: HTMLElement | null;
 
   private impactFlashTimer = 0;
   private nextSlashId = 1;
-  private readonly baseFogColor = new THREE.Color(0x0b0a12);
+  private readonly baseFogColor = new THREE.Color(0x0a1319);
   private readonly domainFogColor = new THREE.Color(0x2d060d);
   private readonly projVec = new THREE.Vector3();
 
@@ -76,9 +80,26 @@ export class VfxManager implements TechniqueVfxHooks {
     this.impactFlashEl = document.getElementById('impact-flash');
     this.domainBannerEl = document.getElementById('domain-banner');
     this.domainVignetteEl = document.getElementById('domain-vignette');
+    this.chantBannerEl = document.getElementById('chant-banner');
 
     this.slashGeo = this.buildCrescentGeometry(2.3, 0.42, 16);
     this.slashCoreGeo = this.buildCrescentGeometry(2.15, 0.14, 16);
+
+    // World Cutting Slash spatial-rift telegraph beam
+    this.worldTelegraphMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beamGeo = new THREE.PlaneGeometry(0.45, 52);
+    beamGeo.rotateX(-Math.PI / 2);
+    beamGeo.translate(0, 0, 26);
+    this.worldTelegraph = new THREE.Mesh(beamGeo, this.worldTelegraphMat);
+    this.worldTelegraph.visible = false;
+    this.scene.add(this.worldTelegraph);
 
     // Cleave 3D spiderweb / grid overlay
     const maxSegments = 48;
@@ -116,6 +137,10 @@ export class VfxManager implements TechniqueVfxHooks {
     this.shrineGroup.visible = false;
     this.shrineRing.visible = false;
     this.scene.add(this.shrineGroup, this.shrineRing);
+  }
+
+  public setBaseFogHex(hex: number): void {
+    this.baseFogColor.setHex(hex);
   }
 
   private buildCrescentGeometry(width: number, thickness: number, segments: number): THREE.BufferGeometry {
@@ -349,11 +374,149 @@ export class VfxManager implements TechniqueVfxHooks {
     this.scars.push({ mesh, life: 0, maxLife: 1.4 });
   }
 
+  public spawnFireArrowMesh(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+  ): { id: number; update(pos: THREE.Vector3, dir: THREE.Vector3): void; remove(): void } {
+    const id = this.nextSlashId++;
+    const group = new THREE.Group();
+
+    const shaftMat = new THREE.MeshBasicMaterial({
+      color: 0xfff0b8,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+    });
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: 0xff5a14,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 2.8, 8), shaftMat);
+    shaft.rotation.x = Math.PI / 2;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.95, 8), flameMat);
+    tip.rotation.x = Math.PI / 2;
+    tip.position.z = 1.5;
+    const aura = new THREE.Mesh(new THREE.SphereGeometry(0.48, 10, 10), flameMat);
+    aura.scale.set(0.85, 0.85, 2.2);
+
+    group.add(shaft, tip, aura);
+    const align = (pos: THREE.Vector3, dir: THREE.Vector3) => {
+      group.position.copy(pos);
+      group.lookAt(pos.clone().add(dir));
+    };
+    align(origin, direction);
+    this.scene.add(group);
+
+    return {
+      id,
+      update: align,
+      remove: () => {
+        this.scene.remove(group);
+        shaftMat.dispose();
+        flameMat.dispose();
+      },
+    };
+  }
+
+  public spawnFireExplosion(center: THREE.Vector3, radius: number, supercharged: boolean): void {
+    // Towering thermobaric flame pillar
+    const group = new THREE.Group();
+    const pillarMat = new THREE.MeshBasicMaterial({
+      color: supercharged ? 0xfff0c2 : 0xff6a1a,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.45, radius * 0.65, supercharged ? 24 : 15, 16, 1, true),
+      pillarMat,
+    );
+    pillar.position.y = supercharged ? 12 : 7.5;
+    group.add(pillar);
+    group.position.set(center.x, 0.05, center.z);
+    this.scene.add(group);
+    this.transientSlashes.push({ group, life: 0, maxLife: supercharged ? 0.68 : 0.48 });
+
+    // Expanding fiery ember burst
+    this.spawnHitSparks(center, 0xff6a1a, supercharged ? 36 : 24);
+    this.spawnHitSparks(center, 0xffe08a, 14);
+  }
+
+  public updateWorldSlashTelegraph(
+    active: boolean,
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    progress: number,
+  ): void {
+    if (!active) {
+      this.worldTelegraph.visible = false;
+      return;
+    }
+    this.worldTelegraph.visible = true;
+    this.worldTelegraph.position.copy(origin);
+    this.worldTelegraph.lookAt(origin.clone().add(direction));
+    this.worldTelegraph.scale.set(0.35 + progress * 2.2, 1, 1);
+    this.worldTelegraphMat.color.setHex(progress > 0.7 ? 0xffffff : 0xff2647);
+    this.worldTelegraphMat.opacity = 0.35 + progress * 0.6;
+  }
+
+  public spawnWorldSlashWave(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    width: number,
+    length: number,
+  ): void {
+    const group = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xff1e45,
+      transparent: true,
+      opacity: 0.82,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const corePlane = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.55, length), mat);
+    corePlane.rotation.x = -Math.PI / 2;
+    corePlane.position.z = length * 0.5;
+
+    const outerPlane = new THREE.Mesh(new THREE.PlaneGeometry(width * 1.15, length), outerMat);
+    outerPlane.rotation.x = -Math.PI / 2;
+    outerPlane.position.set(0, -0.04, length * 0.5);
+
+    group.add(corePlane, outerPlane);
+    group.position.copy(origin);
+    group.lookAt(origin.clone().add(direction));
+    this.scene.add(group);
+    this.transientSlashes.push({ group, life: 0, maxLife: 0.36 });
+  }
+
+  public spawnBlackFlash(pos: THREE.Vector3): void {
+    // Stark black-and-scarlet jagged lightning shards
+    this.spawnHitSparks(pos, 0x050508, 16);
+    this.spawnHitSparks(pos, 0xff1138, 22);
+    this.spawnHitSparks(pos, 0xffffff, 8);
+  }
+
   public updateCleaveGrid(
     active: boolean,
     target: CombatTarget | null,
     progress: number,
     handPos: THREE.Vector3,
+    inSweetSpot = false,
   ): void {
     if (!active || !target || !target.isAlive) {
       this.cleaveGroup.visible = false;
@@ -371,7 +534,6 @@ export class VfxManager implements TechniqueVfxHooks {
     const r = target.radius * (1.18 + (1 - progress) * 0.22);
     const halfH = target.height * 0.56;
 
-    // Number of crimson cut planes grows as touch-and-hold tightens (6 -> 44)
     const segCount = Math.min(46, Math.floor(6 + progress * 40));
     let ptr = 0;
 
@@ -385,19 +547,17 @@ export class VfxManager implements TechniqueVfxHooks {
       const tx = -Math.sin(theta) * r * 1.18;
       const tz = Math.cos(theta) * r * 1.18;
 
-      // Start vertex
       arr[ptr++] = cx + ox - tx;
       arr[ptr++] = cy + band - tilt * r;
       arr[ptr++] = cz + oz - tz;
 
-      // End vertex
       arr[ptr++] = cx + ox + tx;
       arr[ptr++] = cy + band + tilt * r;
       arr[ptr++] = cz + oz + tz;
     }
 
     posAttr.needsUpdate = true;
-    this.cleaveLineMat.color.setHex(progress > 0.8 ? 0xffffff : 0xff2647);
+    this.cleaveLineMat.color.setHex(inSweetSpot ? 0xdfb15b : progress > 0.8 ? 0xffffff : 0xff2647);
     this.cleaveLineMat.opacity = 0.55 + progress * 0.45;
 
     this.cleavePalmOrb.position.copy(handPos);
@@ -470,13 +630,9 @@ export class VfxManager implements TechniqueVfxHooks {
       if (this.shrineRing.material instanceof THREE.MeshBasicMaterial) {
         this.shrineRing.material.opacity = 0.55 + Math.sin(performance.now() * 0.008) * 0.22;
       }
-      if (fog) {
-        fog.color.lerp(this.domainFogColor, 0.05);
-      }
+      if (fog) fog.color.lerp(this.domainFogColor, 0.05);
       this.domainVignetteEl?.classList.add('active');
-      if (remaining < 1.2) {
-        this.shrineTargetY = -10;
-      }
+      if (remaining < 1.2) this.shrineTargetY = -10;
     } else {
       if (this.shrineGroup.visible) {
         this.shrineGroup.position.y -= 0.35;
@@ -485,9 +641,7 @@ export class VfxManager implements TechniqueVfxHooks {
           this.shrineRing.visible = false;
         }
       }
-      if (fog) {
-        fog.color.lerp(this.baseFogColor, 0.05);
-      }
+      if (fog) fog.color.lerp(this.baseFogColor, 0.05);
       this.domainVignetteEl?.classList.remove('active');
     }
   }
@@ -530,25 +684,34 @@ export class VfxManager implements TechniqueVfxHooks {
   public spawnDamagePopup(
     pos: THREE.Vector3,
     text: string,
-    kind: 'dismantle' | 'resist' | 'cleave' | 'domain',
+    kind: 'dismantle' | 'resist' | 'cleave' | 'fire' | 'world' | 'black_flash' | 'domain',
   ): void {
     if (!this.worldLabelsEl) return;
     const el = document.createElement('div');
     el.className = `dmg-popup ${kind}`;
     el.textContent = text;
     this.worldLabelsEl.appendChild(el);
+    const big = kind === 'cleave' || kind === 'black_flash' || kind === 'world' || kind === 'fire';
     this.popups.push({
       el,
       worldPos: pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.45, 0.35, 0)),
-      velY: kind === 'cleave' ? 2.4 : 1.7,
+      velY: big ? 2.4 : 1.7,
       life: 0,
-      maxLife: kind === 'cleave' ? 0.95 : 0.65,
+      maxLife: big ? 0.98 : 0.65,
     });
   }
 
-  public triggerImpactFlash(duration = 0.14): void {
+  public triggerImpactFlash(
+    duration = 0.14,
+    kind: 'crimson' | 'black_flash' | 'world' = 'crimson',
+  ): void {
     this.impactFlashTimer = Math.max(this.impactFlashTimer, duration);
-    this.impactFlashEl?.classList.add('active');
+    if (this.impactFlashEl) {
+      this.impactFlashEl.classList.remove('black-flash', 'world-flash');
+      if (kind === 'black_flash') this.impactFlashEl.classList.add('black-flash');
+      if (kind === 'world') this.impactFlashEl.classList.add('world-flash');
+      this.impactFlashEl.classList.add('active');
+    }
   }
 
   public triggerDomainBanner(show: boolean): void {
@@ -558,6 +721,21 @@ export class VfxManager implements TechniqueVfxHooks {
         this.domainBannerEl?.classList.remove('show');
       }, 2600);
     }
+  }
+
+  public triggerChantBanner(stage: number): void {
+    if (!this.chantBannerEl) return;
+    if (stage <= 0) {
+      this.chantBannerEl.classList.remove('show');
+      return;
+    }
+    const lines = [
+      '龍鱗 — SCALE OF THE DRAGON',
+      '反発 — RECOIL',
+      '番の流星 — TWIN METEORS',
+    ];
+    this.chantBannerEl.textContent = lines[Math.min(2, stage - 1)];
+    this.chantBannerEl.classList.add('show');
   }
 
   public update(dt: number, camera: THREE.PerspectiveCamera, width: number, height: number): void {

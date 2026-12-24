@@ -375,4 +375,144 @@ export class SoundEngine {
     src.start(now);
     src.stop(now + 0.1);
   }
+
+  public playFireCharge(): void {
+    const ctx = this.canPlay();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(260, now);
+    filter.frequency.exponentialRampToValueAtTime(1600, now + 0.38);
+    filter.Q.value = 1.8;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.24, now + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+
+    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.45);
+  }
+
+  public playFireExplosion(supercharged: boolean): void {
+    const ctx = this.canPlay();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = supercharged ? 0.95 : 0.62;
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(supercharged ? 110 : 88, now);
+    sub.frequency.exponentialRampToValueAtTime(22, now + dur);
+    subGain.gain.setValueAtTime(supercharged ? 0.52 : 0.38, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    sub.connect(subGain).connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + dur + 0.05);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(supercharged ? 2600 : 1800, now);
+      filter.frequency.exponentialRampToValueAtTime(140, now + dur);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.36, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(filter).connect(gain).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + dur + 0.05);
+    }
+  }
+
+  public playChantBeat(stage: number): void {
+    const ctx = this.canPlay();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const freqs = [220, 293.66, 392];
+    const f = freqs[Math.min(2, Math.max(0, stage - 1))];
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(f, now);
+    osc.frequency.exponentialRampToValueAtTime(f * 1.4, now + 0.18);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.2, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+
+  public playWorldSlash(): void {
+    const ctx = this.canPlay();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Spatial tear sub-drop
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(180, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 0.55);
+    subGain.gain.setValueAtTime(0.38, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    sub.connect(subGain).connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.62);
+
+    // High crystalline severing screech
+    const hi = ctx.createOscillator();
+    const hiGain = ctx.createGain();
+    hi.type = 'sine';
+    hi.frequency.setValueAtTime(2800, now);
+    hi.frequency.exponentialRampToValueAtTime(340, now + 0.35);
+    hiGain.gain.setValueAtTime(0.2, now);
+    hiGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    hi.connect(hiGain).connect(ctx.destination);
+    hi.start(now);
+    hi.stop(now + 0.4);
+  }
+
+  public playBlackFlash(): void {
+    const ctx = this.canPlay();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Iconic thunder-crack snap + deep bass impact
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(150, now);
+    sub.frequency.exponentialRampToValueAtTime(26, now + 0.42);
+    subGain.gain.setValueAtTime(0.55, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    sub.connect(subGain).connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.48);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(4200, now);
+      filter.Q.value = 1.2;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.45, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      src.connect(filter).connect(gain).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.28);
+    }
+  }
 }

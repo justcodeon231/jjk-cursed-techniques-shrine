@@ -1,14 +1,14 @@
 import type { TouchControls } from './TouchControls';
 
 export interface InputSnapshot {
-  /** -1 (left) to +1 (right) */
   moveX: number;
-  /** -1 (forward) to +1 (backward) */
   moveZ: number;
   lookDeltaX: number;
   lookDeltaY: number;
   primaryHeld: boolean;
   secondaryHeld: boolean;
+  fireHeld: boolean;
+  worldPressed: boolean;
   dashPressed: boolean;
   domainPressed: boolean;
   pointerLocked: boolean;
@@ -16,15 +16,12 @@ export interface InputSnapshot {
 
 export interface InputCallbacks {
   onMenuToggle?: () => void;
-  onSandboxHotkey?: (key: '1' | '2' | '3' | 'p' | 'i' | 'c') => void;
+  onCameraToggle?: () => void;
+  onSandboxHotkey?: (key: '1' | '2' | '3' | '4' | 'p' | 'i' | 'c') => void;
   onFirstGesture?: () => void;
   isPlaying: () => boolean;
 }
 
-/**
- * Unifies desktop keyboard/mouse (Pointer Lock + drag fallback) and mobile TouchControls
- * into a single normalized per-frame InputSnapshot.
- */
 export class InputManager {
   private readonly keys = new Set<string>();
   private mousePrimary = false;
@@ -36,6 +33,7 @@ export class InputManager {
   private dragLastY = 0;
   private dashQueued = false;
   private domainQueued = false;
+  private worldQueued = false;
   private pointerLocked = false;
 
   constructor(
@@ -44,10 +42,6 @@ export class InputManager {
     private readonly callbacks: InputCallbacks,
   ) {
     this.bindEvents();
-  }
-
-  public isPointerLocked(): boolean {
-    return this.pointerLocked;
   }
 
   public clearInputs(): void {
@@ -59,14 +53,13 @@ export class InputManager {
     this.draggingLook = false;
     this.dashQueued = false;
     this.domainQueued = false;
+    this.worldQueued = false;
     this.touch.resetStates();
   }
 
   public exitPointerLock(): void {
     try {
-      if (document.pointerLockElement) {
-        document.exitPointerLock?.();
-      }
+      if (document.pointerLockElement) document.exitPointerLock?.();
     } catch {
       /* ignore */
     }
@@ -77,14 +70,10 @@ export class InputManager {
     try {
       if (document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
         const result = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
-        if (result && typeof result.catch === 'function') {
-          result.catch(() => {
-            /* graceful fallback to mouse drag */
-          });
-        }
+        if (result && typeof result.catch === 'function') result.catch(() => {});
       }
     } catch {
-      /* graceful fallback to mouse drag */
+      /* ignore */
     }
   }
 
@@ -108,12 +97,13 @@ export class InputManager {
         if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'Space') {
           this.dashQueued = true;
         }
-        if (code === 'KeyR' || code === 'KeyQ') {
-          this.domainQueued = true;
-        }
+        if (code === 'KeyR' || code === 'KeyQ') this.domainQueued = true;
+        if (code === 'KeyX') this.worldQueued = true;
+        if (code === 'KeyV') this.callbacks.onCameraToggle?.();
         if (code === 'Digit1') this.callbacks.onSandboxHotkey?.('1');
         if (code === 'Digit2') this.callbacks.onSandboxHotkey?.('2');
         if (code === 'Digit3') this.callbacks.onSandboxHotkey?.('3');
+        if (code === 'Digit4') this.callbacks.onSandboxHotkey?.('4');
         if (code === 'KeyP') this.callbacks.onSandboxHotkey?.('p');
         if (code === 'KeyI') this.callbacks.onSandboxHotkey?.('i');
         if (code === 'KeyC') this.callbacks.onSandboxHotkey?.('c');
@@ -126,9 +116,7 @@ export class InputManager {
       this.keys.delete(e.code);
     });
 
-    window.addEventListener('blur', () => {
-      this.clearInputs();
-    });
+    window.addEventListener('blur', () => this.clearInputs());
 
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.canvas;
@@ -143,14 +131,12 @@ export class InputManager {
     this.canvas.addEventListener('mousedown', (e) => {
       this.callbacks.onFirstGesture?.();
       if (!this.callbacks.isPlaying() || this.touch.isVisible()) return;
-
       if (!this.pointerLocked) {
         this.tryRequestPointerLock();
         this.draggingLook = true;
         this.dragLastX = e.clientX;
         this.dragLastY = e.clientY;
       }
-
       if (e.button === 0) this.mousePrimary = true;
       if (e.button === 2) this.mouseSecondary = true;
     });
@@ -191,16 +177,15 @@ export class InputManager {
       kbZ *= inv;
     }
 
-    const moveX = Math.max(-1, Math.min(1, kbX + touchSnap.moveX));
-    const moveZ = Math.max(-1, Math.min(1, kbZ + touchSnap.moveZ));
-
     const snap: InputSnapshot = {
-      moveX,
-      moveZ,
+      moveX: Math.max(-1, Math.min(1, kbX + touchSnap.moveX)),
+      moveZ: Math.max(-1, Math.min(1, kbZ + touchSnap.moveZ)),
       lookDeltaX: this.mouseLookX + touchSnap.lookDeltaX,
       lookDeltaY: this.mouseLookY + touchSnap.lookDeltaY,
       primaryHeld: this.mousePrimary || touchSnap.primaryHeld,
       secondaryHeld: this.mouseSecondary || this.keys.has('KeyE') || touchSnap.secondaryHeld,
+      fireHeld: this.keys.has('KeyF') || touchSnap.fireHeld,
+      worldPressed: this.worldQueued || touchSnap.worldPressed,
       dashPressed: this.dashQueued || touchSnap.dashPressed,
       domainPressed: this.domainQueued || touchSnap.domainPressed,
       pointerLocked: this.pointerLocked,
@@ -210,6 +195,7 @@ export class InputManager {
     this.mouseLookY = 0;
     this.dashQueued = false;
     this.domainQueued = false;
+    this.worldQueued = false;
     return snap;
   }
 }

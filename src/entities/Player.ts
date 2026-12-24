@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-
-export type PlayerPose = 'idle' | 'slash_left' | 'slash_right' | 'cleave_hold' | 'domain';
+import type { ViewmodelPose } from './FirstPersonHands';
 
 interface Afterimage {
   mesh: THREE.Mesh;
@@ -9,7 +8,8 @@ interface Afterimage {
 
 /**
  * Articulated Sukuna-inspired 3D character rig with movement physics,
- * Cursed Step dash (+ afterimages & i-frames), HP/CE pools, and technique animations.
+ * Cursed Step dash (+ afterimages & i-frames), HP/CE pools, Binding Vow stat scaling,
+ * and visibility toggle for First-Person mode.
  */
 export class Player {
   public readonly group = new THREE.Group();
@@ -17,20 +17,19 @@ export class Player {
   public readonly velocity = new THREE.Vector3();
   public facingYaw = 0;
 
-  public readonly maxHp = 100;
+  public maxHp = 100;
   public hp = 100;
-  public readonly maxCe = 100;
+  public maxCe = 100;
   public ce = 100;
   public infiniteCe = false;
 
-  // Dash (Cursed Step) state
-  public readonly dashCooldownMax = 0.85;
+  public dashCooldownMax = 0.85;
   public dashCooldown = 0;
   private dashTimer = 0;
   private readonly dashDir = new THREE.Vector3();
   private invulnTimer = 0;
 
-  private pose: PlayerPose = 'idle';
+  private pose: ViewmodelPose = 'idle';
   private poseTimer = 0;
   private walkPhase = 0;
 
@@ -52,7 +51,6 @@ export class Player {
     const hairMat = new THREE.MeshStandardMaterial({ color: 0xd98f88, roughness: 0.75 });
     const inkMat = new THREE.MeshBasicMaterial({ color: 0x121015 });
 
-    // Legs
     this.leftLeg = new THREE.Group();
     this.leftLeg.position.set(-0.2, 0.86, 0);
     const lLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.86, 0.3), haoriMat);
@@ -67,7 +65,6 @@ export class Player {
     rLegMesh.castShadow = true;
     this.rightLeg.add(rLegMesh);
 
-    // Torso
     this.torso = new THREE.Group();
     this.torso.position.y = 0.9;
     const chest = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.82, 0.38), kimonoWhite);
@@ -80,19 +77,16 @@ export class Player {
     obi.position.set(0, 0.04, 0);
     this.torso.add(chest, haoriCoat, obi);
 
-    // Head + spiky hair + cursed markings
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.4), skinMat);
     head.position.set(0, 1.08, 0);
     head.castShadow = true;
     const hair = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.42, 7), hairMat);
     hair.position.set(0, 1.32, 0.04);
     hair.rotation.x = 0.25;
-    // Tattoo forehead bands
     const mark1 = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.42), inkMat);
     mark1.position.set(0, 1.18, 0);
     this.torso.add(head, hair, mark1);
 
-    // Articulated arms (pointing/flicking for Dismantle, palm press for Cleave, clasp for Domain)
     const makeArm = (side: -1 | 1) => {
       const arm = new THREE.Group();
       arm.position.set(side * 0.48, 0.72, 0);
@@ -115,6 +109,18 @@ export class Player {
     this.scene.add(this.group);
   }
 
+  public setBodyVisible(visible: boolean): void {
+    this.group.visible = visible;
+  }
+
+  public applyStatLimits(maxHpMult: number, maxCeDelta: number, dashCooldownMult: number): void {
+    this.maxHp = Math.max(50, Math.round(100 * maxHpMult));
+    this.hp = Math.min(this.hp, this.maxHp);
+    this.maxCe = Math.max(60, Math.round(100 + maxCeDelta));
+    this.ce = Math.min(this.ce, this.maxCe);
+    this.dashCooldownMax = Math.max(0.35, 0.85 * dashCooldownMult);
+  }
+
   public isDashing(): boolean {
     return this.dashTimer > 0;
   }
@@ -135,9 +141,9 @@ export class Player {
     return out.set(-Math.sin(this.facingYaw), 0, -Math.cos(this.facingYaw)).normalize();
   }
 
-  public setPose(pose: PlayerPose): void {
+  public setPose(pose: ViewmodelPose): void {
     this.pose = pose;
-    if (pose === 'slash_left' || pose === 'slash_right') {
+    if (pose === 'slash_left' || pose === 'slash_right' || pose === 'fire_release' || pose === 'world_release') {
       this.poseTimer = 0.22;
     } else if (pose === 'domain') {
       this.poseTimer = 0.8;
@@ -204,13 +210,14 @@ export class Player {
     camYaw: number,
     arenaHalfSize: number,
     isCleaveHolding: boolean,
+    ceRegenMult = 1,
+    speedMult = 1,
   ): void {
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
 
-    // Passive cursed energy regen
     if (!this.infiniteCe) {
-      this.ce = Math.min(this.maxCe, this.ce + 15.5 * dt);
+      this.ce = Math.min(this.maxCe, this.ce + 15.5 * ceRegenMult * dt);
     } else {
       this.ce = this.maxCe;
     }
@@ -226,13 +233,11 @@ export class Player {
 
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
-      this.position.x += this.dashDir.x * 23 * dt;
-      this.position.z += this.dashDir.z * 23 * dt;
-      if (Math.random() < 0.5) {
-        this.spawnAfterimage();
-      }
+      this.position.x += this.dashDir.x * 23 * speedMult * dt;
+      this.position.z += this.dashDir.z * 23 * speedMult * dt;
+      if (Math.random() < 0.5) this.spawnAfterimage();
     } else {
-      const speed = isCleaveHolding ? 2.5 : 8.6;
+      const speed = (isCleaveHolding ? 2.5 : 8.6) * speedMult;
       if (moveMag > 0.02) {
         const nx = worldMoveX / Math.max(1, moveMag);
         const nz = worldMoveZ / Math.max(1, moveMag);
@@ -244,12 +249,10 @@ export class Player {
       }
     }
 
-    // Clamp inside arena walls
     const lim = arenaHalfSize - 1.1;
     this.position.x = Math.max(-lim, Math.min(lim, this.position.x));
     this.position.z = Math.max(-lim, Math.min(lim, this.position.z));
 
-    // Face camera aim smoothly when not pinned by Cleave snap
     if (!isCleaveHolding) {
       let diff = camYaw - this.facingYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -260,20 +263,23 @@ export class Player {
     this.group.position.copy(this.position);
     this.group.rotation.y = this.facingYaw;
 
-    // Locomotion limb swing
     const swing = Math.sin(this.walkPhase) * 0.52 * Math.min(1, moveMag);
     this.leftLeg.rotation.x = swing;
     this.rightLeg.rotation.x = -swing;
 
-    // Pose animation
     if (this.poseTimer > 0) {
       this.poseTimer -= dt;
-      if (this.poseTimer <= 0 && this.pose !== 'cleave_hold') {
+      if (
+        this.poseTimer <= 0 &&
+        this.pose !== 'cleave_hold' &&
+        this.pose !== 'fire_charge' &&
+        this.pose !== 'world_chant'
+      ) {
         this.pose = 'idle';
       }
     }
 
-    if (this.pose === 'slash_right') {
+    if (this.pose === 'slash_right' || this.pose === 'world_release') {
       this.rightArm.rotation.set(-1.35, -0.35, 0.45);
       this.leftArm.rotation.set(0.15, 0, -0.2);
     } else if (this.pose === 'slash_left') {
@@ -282,7 +288,10 @@ export class Player {
     } else if (this.pose === 'cleave_hold') {
       this.rightArm.rotation.set(-1.55, 0.08, 0.1);
       this.leftArm.rotation.set(-0.6, 0.3, -0.25);
-    } else if (this.pose === 'domain') {
+    } else if (this.pose === 'fire_charge') {
+      this.leftArm.rotation.set(-1.45, 0.15, 0.2);
+      this.rightArm.rotation.set(-1.1, -0.45, -0.3);
+    } else if (this.pose === 'domain' || this.pose === 'world_chant') {
       this.rightArm.rotation.set(-1.15, -0.65, 0.1);
       this.leftArm.rotation.set(-1.15, 0.65, -0.1);
     } else {
@@ -290,7 +299,6 @@ export class Player {
       this.leftArm.rotation.set(swing * 0.45, 0, -0.08);
     }
 
-    // Update dash afterimages
     for (let i = this.afterimages.length - 1; i >= 0; i--) {
       const a = this.afterimages[i];
       a.life -= dt;
@@ -321,17 +329,18 @@ export class Player {
 
   public reset(): void {
     this.position.set(0, 0, 5);
-    this.hp = this.maxHp;
-    this.ce = this.maxCe;
+    this.maxHp = 100;
+    this.hp = 100;
+    this.maxCe = 100;
+    this.ce = 100;
+    this.dashCooldownMax = 0.85;
     this.dashCooldown = 0;
     this.dashTimer = 0;
     this.invulnTimer = 0;
     this.pose = 'idle';
     this.poseTimer = 0;
     this.group.position.copy(this.position);
-    for (const a of this.afterimages) {
-      this.scene.remove(a.mesh);
-    }
+    for (const a of this.afterimages) this.scene.remove(a.mesh);
     this.afterimages.length = 0;
   }
 }

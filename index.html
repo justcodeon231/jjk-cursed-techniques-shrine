@@ -10,16 +10,12 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%2307070b'/%3E%3Crect x='4' y='4' width='56' height='56' rx='8' fill='none' stroke='%23dc143c' stroke-width='3'/%3E%3Ctext x='32' y='44' font-size='34' font-family='serif' font-weight='bold' text-anchor='middle' fill='%23ff2647'%3E%E8%A7%A3%3C/text%3E%3C/svg%3E"
-    />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <title>Jujutsu Kaisen: Cursed Techniques — Shrine Arena</title>
     <meta
       name="description"
-      content="3D third-person Jujutsu Kaisen cursed technique action arena featuring Sukuna's Dismantle flying slashes, close-range touch-and-hold Cleave, Malevolent Shrine domain expansion, and full mobile touch action buttons."
+      content="Offline-capable 3D Jujutsu Kaisen cursed technique action arena featuring Sukuna's Dismantle, Cleave, Divine Flame Fire Arrow, World Cutting Slash, Malevolent Shrine, 1P/3P camera, Forest & Savanna arenas, Binding Vows, Black Flash, and Adapting Bosses."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -32,19 +28,19 @@
     <div id="app">
       <!-- 3D Render Surface -->
       <div id="game-container">
-        <canvas id="webgl-canvas" aria-label="Shibuya Night 3D Action Arena"></canvas>
+        <canvas id="webgl-canvas" aria-label="Jujutsu Kaisen 3D Action Arena"></canvas>
       </div>
 
-      <!-- Subtle filmic grain texture -->
       <div id="grain-overlay" aria-hidden="true"></div>
-
-      <!-- Projected 2D Enemy Health / Armor / Floating Damage Layer -->
       <div id="world-labels" aria-hidden="true"></div>
 
-      <!-- Manga Impact-Frame Flash (Cleave Execution / Domain Activation) -->
+      <!-- Manga Impact-Frame Flash -->
       <div id="impact-flash" aria-hidden="true">
         <div class="impact-lines"></div>
       </div>
+
+      <!-- World Cutting Slash 3-Beat Chant Callout -->
+      <div id="chant-banner" aria-hidden="true">龍鱗 — SCALE OF THE DRAGON</div>
 
       <!-- Domain Expansion Callout Banner -->
       <div id="domain-banner" aria-hidden="true">
@@ -52,10 +48,7 @@
         <span class="domain-banner-en">DOMAIN EXPANSION: MALEVOLENT SHRINE</span>
       </div>
 
-      <!-- Damage Vignette -->
       <div id="damage-vignette" aria-hidden="true"></div>
-
-      <!-- Active Domain Border Atmosphere -->
       <div id="domain-vignette" aria-hidden="true"></div>
 
       <!-- Main HUD -->
@@ -68,6 +61,7 @@
               <span class="technique-name">SHRINE</span>
               <span id="mode-label" class="mode-tag">WAVE SURVIVAL</span>
             </div>
+            <span id="zone-badge" class="zone-badge hidden">黒閃 120%</span>
           </div>
 
           <div class="meter-block">
@@ -108,29 +102,27 @@
           </div>
         </section>
 
-        <!-- Top-Center: Sandbox Quick-Bar (Tappable on Mobile & Desktop) -->
+        <!-- Top-Center: Sandbox Quick-Bar -->
         <div id="sandbox-bar" class="hidden" role="toolbar" aria-label="Sandbox Controls">
           <button id="btn-spawn-grunt" type="button" class="sandbox-btn">+ Grunt</button>
           <button id="btn-spawn-armored" type="button" class="sandbox-btn">+ Armored</button>
           <button id="btn-spawn-agile" type="button" class="sandbox-btn">+ Agile</button>
-          <button id="btn-reset-pillars" type="button" class="sandbox-btn">Reset Pillars</button>
-          <button id="btn-max-domain" type="button" class="sandbox-btn accent">Max Domain + ∞CE</button>
+          <button id="btn-spawn-boss" type="button" class="sandbox-btn boss-btn">+ Boss</button>
+          <button id="btn-reset-pillars" type="button" class="sandbox-btn">Reset Props</button>
+          <button id="btn-max-domain" type="button" class="sandbox-btn accent">Max Power</button>
           <button id="btn-clear-curses" type="button" class="sandbox-btn">Clear</button>
         </div>
 
         <!-- Top-Right: Utility Buttons -->
         <div id="utility-bar">
-          <button
-            id="btn-fullscreen"
-            type="button"
-            class="util-btn"
-            aria-pressed="false"
-            title="Toggle Full Screen"
-          >
+          <button id="btn-toggle-cam" type="button" class="util-btn" title="Switch First / Third Person (V)">
+            3P
+          </button>
+          <button id="btn-fullscreen" type="button" class="util-btn" aria-pressed="false" title="Toggle Full Screen">
             ⛶ Full
           </button>
           <button id="btn-toggle-touch" type="button" class="util-btn" aria-pressed="false">
-            Touch UI: OFF
+            Touch: OFF
           </button>
           <button id="btn-toggle-sound" type="button" class="util-btn" aria-pressed="true">
             Sound: ON
@@ -140,10 +132,9 @@
           </button>
         </div>
 
-        <!-- Fullscreen fallback toast (e.g., iOS Safari guidance) -->
         <div id="fullscreen-toast" class="hidden" role="status" aria-live="polite"></div>
 
-        <!-- Center Reticle & Close-Range Cleave Lock Ring -->
+        <!-- Center Reticle & Cleave Lock Ring -->
         <div id="reticle" aria-hidden="true">
           <svg id="cleave-progress-svg" viewBox="0 0 88 88">
             <circle class="reticle-ring-bg" cx="44" cy="44" r="36" />
@@ -162,12 +153,11 @@
           </div>
         </div>
 
-        <!-- Subtle Lock / Aim Status Toast -->
         <div id="pointer-hint" class="hidden">
-          Click arena to aim with mouse · ESC for Menu
+          Click arena to aim · V for 1P/3P · ESC for Menu
         </div>
 
-        <!-- Bottom-Center: Desktop Ability Strip (Hidden when Touch UI is ON) -->
+        <!-- Bottom-Center: Desktop Ability Strip -->
         <div id="desktop-ability-strip" aria-label="Technique Abilities">
           <div id="slot-dismantle" class="ability-slot">
             <span class="slot-key mono">LMB</span>
@@ -175,15 +165,27 @@
             <span class="slot-label">Dismantle</span>
           </div>
           <div id="slot-cleave" class="ability-slot">
-            <span class="slot-key mono">HOLD RMB / E</span>
+            <span class="slot-key mono">HOLD RMB/E</span>
             <span class="slot-kanji">捌</span>
             <span class="slot-label">Cleave</span>
-            <span class="slot-sub">Close Range</span>
+            <span class="slot-sub">86–99% 黒閃</span>
+          </div>
+          <div id="slot-fire" class="ability-slot">
+            <span class="slot-key mono">HOLD F</span>
+            <span class="slot-kanji">竈</span>
+            <span class="slot-label">Fire Arrow</span>
+            <span id="slot-fire-pct" class="slot-sub mono">0%</span>
+          </div>
+          <div id="slot-world" class="ability-slot">
+            <span class="slot-key mono">X</span>
+            <span class="slot-kanji">断</span>
+            <span class="slot-label">World Cut</span>
+            <span id="slot-world-pct" class="slot-sub mono">0%</span>
           </div>
           <div id="slot-dash" class="ability-slot">
             <span class="slot-key mono">SHIFT</span>
             <span class="slot-kanji">步</span>
-            <span class="slot-label">Cursed Step</span>
+            <span class="slot-label">Step</span>
           </div>
           <div id="slot-domain" class="ability-slot">
             <span class="slot-key mono">R</span>
@@ -192,9 +194,8 @@
           </div>
         </div>
 
-        <!-- Mobile Multi-Touch Control Layer -->
+        <!-- Mobile Multi-Touch 2-Ring Control Layer -->
         <div id="touch-layer" class="hidden" aria-label="Mobile Touch Controls">
-          <!-- Open right-side area for smooth camera drag -->
           <div id="look-zone" aria-hidden="true"></div>
 
           <!-- Bottom-Left: Virtual Analog Joystick -->
@@ -207,9 +208,39 @@
             <span class="touch-caption">MOVE</span>
           </div>
 
-          <!-- Bottom-Right: Ergonomic Action Button Arc -->
+          <!-- Bottom-Right: Clean 2-Ring Action Button Arc -->
           <div id="touch-actions" aria-label="Action Buttons">
-            <!-- Domain Expansion Button (Top of arc) -->
+            <!-- OUTER ARC: World Cutting Slash (Top-left outer) -->
+            <button
+              id="btn-touch-world"
+              type="button"
+              class="touch-btn touch-btn-world"
+              aria-label="Activate World Cutting Slash"
+            >
+              <svg class="btn-ring-svg" viewBox="0 0 68 68" aria-hidden="true">
+                <circle class="btn-ring-track" cx="34" cy="34" r="30" />
+                <circle id="touch-world-progress" class="btn-ring-fill world-arc" cx="34" cy="34" r="30" />
+              </svg>
+              <span class="touch-kanji">断</span>
+              <span class="touch-sub">WORLD</span>
+            </button>
+
+            <!-- OUTER ARC: Divine Flame Fire Arrow (Mid-left outer) -->
+            <button
+              id="btn-touch-fire"
+              type="button"
+              class="touch-btn touch-btn-fire"
+              aria-label="Hold and release to launch Divine Flame Fire Arrow"
+            >
+              <svg class="btn-ring-svg" viewBox="0 0 68 68" aria-hidden="true">
+                <circle class="btn-ring-track" cx="34" cy="34" r="30" />
+                <circle id="touch-fire-progress" class="btn-ring-fill fire-arc" cx="34" cy="34" r="30" />
+              </svg>
+              <span class="touch-kanji">竈</span>
+              <span class="touch-sub">FIRE</span>
+            </button>
+
+            <!-- INNER ARC: Domain Expansion -->
             <button
               id="btn-touch-domain"
               type="button"
@@ -224,7 +255,7 @@
               <span class="touch-sub">SHRINE</span>
             </button>
 
-            <!-- Cleave Touch & Hold Button (Upper-left of arc) -->
+            <!-- INNER ARC: Cleave Touch & Hold -->
             <button
               id="btn-touch-cleave"
               type="button"
@@ -240,7 +271,7 @@
               <span id="touch-cleave-badge" class="touch-badge">CLOSE</span>
             </button>
 
-            <!-- Cursed Step Dash Button (Lower-left of arc) -->
+            <!-- INNER ARC: Cursed Step Dash -->
             <button
               id="btn-touch-dash"
               type="button"
@@ -252,7 +283,7 @@
               <span class="touch-sub">STEP</span>
             </button>
 
-            <!-- Dismantle Primary Slash Anchor Button (Bottom-right anchor) -->
+            <!-- INNER ARC ANCHOR: Dismantle Slash -->
             <button
               id="btn-touch-dismantle"
               type="button"
@@ -266,60 +297,86 @@
         </div>
       </div>
 
-      <!-- Title / Pause / Mode Selection Overlay -->
+      <!-- Binding Vow Wave Draft Overlay -->
+      <div id="vow-overlay" class="hidden" role="dialog" aria-modal="true" aria-labelledby="vow-title">
+        <div class="title-scrim"></div>
+        <div class="vow-modal">
+          <div class="title-jp-line">縛り ・ BINDING VOW</div>
+          <h2 id="vow-title">CHOOSE YOUR VOW</h2>
+          <p id="vow-subtitle" class="title-desc">Wave cleared. Accept one Binding Vow before the next wave begins.</p>
+          <div id="vow-cards" class="vow-cards"></div>
+        </div>
+      </div>
+
+      <!-- Title / Pause / Mode & Arena Selection Overlay -->
       <div id="title-overlay" role="dialog" aria-modal="true" aria-labelledby="main-title">
         <div class="title-scrim"></div>
         <div class="title-card">
-          <div class="title-jp-line">呪術廻戦 ・ 御廚子</div>
+          <div class="title-header-row">
+            <div class="title-jp-line">呪術廻戦 ・ 御廚子</div>
+            <span id="offline-badge" class="offline-badge mono">OFFLINE PWA</span>
+          </div>
           <h1 id="main-title">CURSED TECHNIQUES: SHRINE</h1>
-          <p class="title-desc">
-            Fire flying <strong>Dismantle (解)</strong> slashes across the Shibuya night arena, close the distance to
-            <strong>touch &amp; hold Cleave (捌)</strong> through armored curses and concrete pillars, and unleash
-            <strong>Malevolent Shrine (伏魔御廚子)</strong>.
-          </p>
+
+          <!-- Arena Biome Selector -->
+          <div class="arena-selector" role="radiogroup" aria-label="Select Arena Setting">
+            <button id="btn-arena-forest" type="button" class="arena-chip active" data-arena="forest">
+              <span class="arena-jp">月夜の呪森</span>
+              <span>Cursed Forest</span>
+            </button>
+            <button id="btn-arena-savanna" type="button" class="arena-chip" data-arena="savanna">
+              <span class="arena-jp">黄昏の草原</span>
+              <span>Dusk Savanna</span>
+            </button>
+            <button id="btn-arena-shibuya" type="button" class="arena-chip" data-arena="shibuya">
+              <span class="arena-jp">渋谷事変</span>
+              <span>Shibuya Night</span>
+            </button>
+          </div>
 
           <div class="mode-actions">
             <button id="btn-mode-survival" type="button" class="primary-btn">
               <span class="btn-jp">生存</span>
               <span class="btn-text">
                 <strong>Wave Survival</strong>
-                <small>Escalating Cursed Spirit waves</small>
+                <small>Binding Vows &amp; Adapting Bosses</small>
               </span>
             </button>
             <button id="btn-mode-sandbox" type="button" class="secondary-btn">
               <span class="btn-jp">鍛錬</span>
               <span class="btn-text">
                 <strong>Sandbox Dojo</strong>
-                <small>Dummies, pillars &amp; spawners</small>
+                <small>Dummies, Bosses &amp; Max Power</small>
               </span>
             </button>
           </div>
 
-          <button id="btn-resume" type="button" class="resume-btn hidden">
-            Resume Combat
-          </button>
-
-          <button id="btn-title-fullscreen" type="button" class="resume-btn fullscreen-title-btn">
-            ⛶ Enter Full Screen
-          </button>
+          <div class="title-util-row">
+            <button id="btn-resume" type="button" class="resume-btn hidden">
+              Resume Combat
+            </button>
+            <button id="btn-title-fullscreen" type="button" class="resume-btn fullscreen-title-btn">
+              ⛶ Enter Full Screen
+            </button>
+          </div>
 
           <div class="controls-legend">
             <div class="legend-col">
-              <h2>Desktop Controls</h2>
+              <h2>Shrine Techniques</h2>
               <ul>
-                <li><span class="mono">WASD</span> Move · <span class="mono">Shift</span> Step</li>
-                <li><span class="mono">LMB</span> Tap / hold Dismantle</li>
-                <li><span class="mono">RMB / E</span> Hold Cleave up close</li>
-                <li><span class="mono">R / Q</span> Malevolent Shrine</li>
+                <li><span class="mono">解 LMB</span> Dismantle flying slashes</li>
+                <li><span class="mono">捌 RMB/E</span> Hold Cleave · Release 86–99% for <strong>黒閃</strong></li>
+                <li><span class="mono">竈 F</span> Fire Arrow · <span class="mono">断 X</span> World Cutting Slash</li>
+                <li><span class="mono">領域 R</span> Malevolent Shrine · <span class="mono">V</span> 1P/3P View</li>
               </ul>
             </div>
             <div class="legend-col">
-              <h2>Mobile Action Buttons</h2>
+              <h2>Mobile Controls</h2>
               <ul>
-                <li><span class="mono">Left Stick</span> Move 360°</li>
-                <li><span class="mono">Drag Screen</span> Aim camera</li>
-                <li><span class="mono">解 SLASH</span> Fire flying slashes</li>
-                <li><span class="mono">捌 CLEAVE</span> Hold in close range</li>
+                <li><span class="mono">Left Stick</span> Move · <span class="mono">Drag</span> Look</li>
+                <li><span class="mono">Inner Arc</span> 解 Slash · 捌 Cleave · 步 Step · 領域</li>
+                <li><span class="mono">Outer Arc</span> 竈 Fire Arrow · 断 World Slash</li>
+                <li><span class="mono">Top Bar</span> 1P/3P · ⛶ Full Screen · Offline Ready</li>
               </ul>
             </div>
           </div>
@@ -332,7 +389,7 @@
         <div class="title-card compact-card">
           <div class="title-jp-line">敗北</div>
           <h2 id="gameover-title">EXORCISED</h2>
-          <p id="gameover-stats" class="title-desc mono">Wave 1 · 0 Exorcised</p>
+          <p id="gameover-stats" class="title-desc mono">Wave 1 · 0 KO</p>
           <div class="mode-actions">
             <button id="btn-retry-survival" type="button" class="primary-btn">
               <span class="btn-jp">再戦</span>
@@ -345,7 +402,7 @@
               <span class="btn-jp">鍛錬</span>
               <span class="btn-text">
                 <strong>Open Sandbox</strong>
-                <small>Practice Cleave &amp; Dismantle</small>
+                <small>Practice every technique</small>
               </span>
             </button>
           </div>

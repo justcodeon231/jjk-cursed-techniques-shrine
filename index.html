@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#07070b" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%2307070b'/%3E%3Crect x='4' y='4' width='56' height='56' rx='8' fill='none' stroke='%23dc143c' stroke-width='3'/%3E%3Ctext x='32' y='44' font-size='34' font-family='serif' font-weight='bold' text-anchor='middle' fill='%23ff2647'%3E%E8%A7%A3%3C/text%3E%3C/svg%3E"
+    />
+    <title>Jujutsu Kaisen: Cursed Techniques — Shrine Arena</title>
+    <meta
+      name="description"
+      content="3D third-person Jujutsu Kaisen cursed technique action arena featuring Sukuna's Dismantle flying slashes, close-range touch-and-hold Cleave, Malevolent Shrine domain expansion, and full mobile touch action buttons."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=JetBrains+Mono:wght@500;700&family=Noto+Serif+JP:wght@700;900&family=Plus+Jakarta+Sans:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <!-- 3D Render Surface -->
+      <div id="game-container">
+        <canvas id="webgl-canvas" aria-label="Shibuya Night 3D Action Arena"></canvas>
+      </div>
+
+      <!-- Subtle filmic grain texture -->
+      <div id="grain-overlay" aria-hidden="true"></div>
+
+      <!-- Projected 2D Enemy Health / Armor / Floating Damage Layer -->
+      <div id="world-labels" aria-hidden="true"></div>
+
+      <!-- Manga Impact-Frame Flash (Cleave Execution / Domain Activation) -->
+      <div id="impact-flash" aria-hidden="true">
+        <div class="impact-lines"></div>
+      </div>
+
+      <!-- Domain Expansion Callout Banner -->
+      <div id="domain-banner" aria-hidden="true">
+        <span class="domain-banner-jp">領域展開 ・ 伏魔御廚子</span>
+        <span class="domain-banner-en">DOMAIN EXPANSION: MALEVOLENT SHRINE</span>
+      </div>
+
+      <!-- Damage Vignette -->
+      <div id="damage-vignette" aria-hidden="true"></div>
+
+      <!-- Active Domain Border Atmosphere -->
+      <div id="domain-vignette" aria-hidden="true"></div>
+
+      <!-- Main HUD -->
+      <div id="hud" class="hidden">
+        <!-- Top-Left: Vitals & Mode Readout -->
+        <section id="status-panel" aria-label="Player Vitals">
+          <div class="crest-row">
+            <span class="technique-kanji">御廚子</span>
+            <div class="crest-meta">
+              <span class="technique-name">SHRINE</span>
+              <span id="mode-label" class="mode-tag">WAVE SURVIVAL</span>
+            </div>
+          </div>
+
+          <div class="meter-block">
+            <div class="meter-header">
+              <span>VITALITY</span>
+              <span id="hp-value" class="mono">100 / 100</span>
+            </div>
+            <div class="meter-track">
+              <div id="hp-trail" class="meter-trail"></div>
+              <div id="hp-fill" class="meter-fill hp-fill"></div>
+            </div>
+          </div>
+
+          <div class="meter-block">
+            <div class="meter-header">
+              <span>CURSED ENERGY</span>
+              <span id="ce-value" class="mono">100 / 100</span>
+            </div>
+            <div class="meter-track">
+              <div id="ce-fill" class="meter-fill ce-fill"></div>
+            </div>
+          </div>
+
+          <div class="meter-block">
+            <div class="meter-header">
+              <span>DOMAIN</span>
+              <span id="domain-value" class="mono">0%</span>
+            </div>
+            <div class="meter-track domain-track">
+              <div id="domain-fill" class="meter-fill domain-fill"></div>
+            </div>
+          </div>
+
+          <div class="stats-row mono">
+            <span id="wave-readout">WAVE 1</span>
+            <span id="kills-readout">0 KO</span>
+            <span id="combo-readout" class="combo-hidden">0 HIT</span>
+          </div>
+        </section>
+
+        <!-- Top-Center: Sandbox Quick-Bar (Tappable on Mobile & Desktop) -->
+        <div id="sandbox-bar" class="hidden" role="toolbar" aria-label="Sandbox Controls">
+          <button id="btn-spawn-grunt" type="button" class="sandbox-btn">+ Grunt</button>
+          <button id="btn-spawn-armored" type="button" class="sandbox-btn">+ Armored</button>
+          <button id="btn-spawn-agile" type="button" class="sandbox-btn">+ Agile</button>
+          <button id="btn-reset-pillars" type="button" class="sandbox-btn">Reset Pillars</button>
+          <button id="btn-max-domain" type="button" class="sandbox-btn accent">Max Domain + ∞CE</button>
+          <button id="btn-clear-curses" type="button" class="sandbox-btn">Clear</button>
+        </div>
+
+        <!-- Top-Right: Utility Buttons -->
+        <div id="utility-bar">
+          <button id="btn-toggle-touch" type="button" class="util-btn" aria-pressed="false">
+            Touch UI: OFF
+          </button>
+          <button id="btn-toggle-sound" type="button" class="util-btn" aria-pressed="true">
+            Sound: ON
+          </button>
+          <button id="btn-open-menu" type="button" class="util-btn">
+            Menu
+          </button>
+        </div>
+
+        <!-- Center Reticle & Close-Range Cleave Lock Ring -->
+        <div id="reticle" aria-hidden="true">
+          <svg id="cleave-progress-svg" viewBox="0 0 88 88">
+            <circle class="reticle-ring-bg" cx="44" cy="44" r="36" />
+            <circle id="cleave-progress-arc" class="reticle-ring-arc" cx="44" cy="44" r="36" />
+          </svg>
+          <div id="cleave-reticle-ring"></div>
+          <div class="reticle-tick tick-n"></div>
+          <div class="reticle-tick tick-s"></div>
+          <div class="reticle-tick tick-e"></div>
+          <div class="reticle-tick tick-w"></div>
+          <div class="reticle-dot"></div>
+          <div id="cleave-prompt" class="hidden">
+            <span class="prompt-kanji">捌</span>
+            <span id="cleave-prompt-text">HOLD CLEAVE</span>
+            <span id="cleave-target-tag">TARGET</span>
+          </div>
+        </div>
+
+        <!-- Subtle Lock / Aim Status Toast -->
+        <div id="pointer-hint" class="hidden">
+          Click arena to aim with mouse · ESC for Menu
+        </div>
+
+        <!-- Bottom-Center: Desktop Ability Strip (Hidden when Touch UI is ON) -->
+        <div id="desktop-ability-strip" aria-label="Technique Abilities">
+          <div id="slot-dismantle" class="ability-slot">
+            <span class="slot-key mono">LMB</span>
+            <span class="slot-kanji">解</span>
+            <span class="slot-label">Dismantle</span>
+          </div>
+          <div id="slot-cleave" class="ability-slot">
+            <span class="slot-key mono">HOLD RMB / E</span>
+            <span class="slot-kanji">捌</span>
+            <span class="slot-label">Cleave</span>
+            <span class="slot-sub">Close Range</span>
+          </div>
+          <div id="slot-dash" class="ability-slot">
+            <span class="slot-key mono">SHIFT</span>
+            <span class="slot-kanji">步</span>
+            <span class="slot-label">Cursed Step</span>
+          </div>
+          <div id="slot-domain" class="ability-slot">
+            <span class="slot-key mono">R</span>
+            <span class="slot-kanji">領域</span>
+            <span class="slot-label">Shrine</span>
+          </div>
+        </div>
+
+        <!-- Mobile Multi-Touch Control Layer -->
+        <div id="touch-layer" class="hidden" aria-label="Mobile Touch Controls">
+          <!-- Open right-side area for smooth camera drag -->
+          <div id="look-zone" aria-hidden="true"></div>
+
+          <!-- Bottom-Left: Virtual Analog Joystick -->
+          <div id="joystick-zone" role="application" aria-label="Movement Joystick">
+            <div id="joystick-base">
+              <div class="joystick-cross-h"></div>
+              <div class="joystick-cross-v"></div>
+              <div id="joystick-knob"></div>
+            </div>
+            <span class="touch-caption">MOVE</span>
+          </div>
+
+          <!-- Bottom-Right: Ergonomic Action Button Arc -->
+          <div id="touch-actions" aria-label="Action Buttons">
+            <!-- Domain Expansion Button (Top of arc) -->
+            <button
+              id="btn-touch-domain"
+              type="button"
+              class="touch-btn touch-btn-domain"
+              aria-label="Activate Malevolent Shrine Domain Expansion"
+            >
+              <svg class="btn-ring-svg" viewBox="0 0 80 80" aria-hidden="true">
+                <circle class="btn-ring-track" cx="40" cy="40" r="35" />
+                <circle id="touch-domain-progress" class="btn-ring-fill domain-arc" cx="40" cy="40" r="35" />
+              </svg>
+              <span class="touch-kanji">領域</span>
+              <span class="touch-sub">SHRINE</span>
+            </button>
+
+            <!-- Cleave Touch & Hold Button (Upper-left of arc) -->
+            <button
+              id="btn-touch-cleave"
+              type="button"
+              class="touch-btn touch-btn-cleave"
+              aria-label="Hold to perform close-range Cleave"
+            >
+              <svg class="btn-ring-svg" viewBox="0 0 88 88" aria-hidden="true">
+                <circle class="btn-ring-track" cx="44" cy="44" r="39" />
+                <circle id="touch-cleave-progress" class="btn-ring-fill cleave-arc" cx="44" cy="44" r="39" />
+              </svg>
+              <span class="touch-kanji">捌</span>
+              <span class="touch-sub">CLEAVE</span>
+              <span id="touch-cleave-badge" class="touch-badge">CLOSE</span>
+            </button>
+
+            <!-- Cursed Step Dash Button (Lower-left of arc) -->
+            <button
+              id="btn-touch-dash"
+              type="button"
+              class="touch-btn touch-btn-dash"
+              aria-label="Dash Cursed Step"
+            >
+              <div id="touch-dash-cd" class="btn-cd-overlay" aria-hidden="true"></div>
+              <span class="touch-kanji">步</span>
+              <span class="touch-sub">STEP</span>
+            </button>
+
+            <!-- Dismantle Primary Slash Anchor Button (Bottom-right anchor) -->
+            <button
+              id="btn-touch-dismantle"
+              type="button"
+              class="touch-btn touch-btn-dismantle"
+              aria-label="Tap or hold to fire Dismantle flying slashes"
+            >
+              <span class="touch-kanji">解</span>
+              <span class="touch-sub">SLASH</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Title / Pause / Mode Selection Overlay -->
+      <div id="title-overlay" role="dialog" aria-modal="true" aria-labelledby="main-title">
+        <div class="title-scrim"></div>
+        <div class="title-card">
+          <div class="title-jp-line">呪術廻戦 ・ 御廚子</div>
+          <h1 id="main-title">CURSED TECHNIQUES: SHRINE</h1>
+          <p class="title-desc">
+            Fire flying <strong>Dismantle (解)</strong> slashes across the Shibuya night arena, close the distance to
+            <strong>touch &amp; hold Cleave (捌)</strong> through armored curses and concrete pillars, and unleash
+            <strong>Malevolent Shrine (伏魔御廚子)</strong>.
+          </p>
+
+          <div class="mode-actions">
+            <button id="btn-mode-survival" type="button" class="primary-btn">
+              <span class="btn-jp">生存</span>
+              <span class="btn-text">
+                <strong>Wave Survival</strong>
+                <small>Escalating Cursed Spirit waves</small>
+              </span>
+            </button>
+            <button id="btn-mode-sandbox" type="button" class="secondary-btn">
+              <span class="btn-jp">鍛錬</span>
+              <span class="btn-text">
+                <strong>Sandbox Dojo</strong>
+                <small>Dummies, pillars &amp; spawners</small>
+              </span>
+            </button>
+          </div>
+
+          <button id="btn-resume" type="button" class="resume-btn hidden">
+            Resume Combat
+          </button>
+
+          <div class="controls-legend">
+            <div class="legend-col">
+              <h2>Desktop Controls</h2>
+              <ul>
+                <li><span class="mono">WASD</span> Move · <span class="mono">Shift</span> Step</li>
+                <li><span class="mono">LMB</span> Tap / hold Dismantle</li>
+                <li><span class="mono">RMB / E</span> Hold Cleave up close</li>
+                <li><span class="mono">R / Q</span> Malevolent Shrine</li>
+              </ul>
+            </div>
+            <div class="legend-col">
+              <h2>Mobile Action Buttons</h2>
+              <ul>
+                <li><span class="mono">Left Stick</span> Move 360°</li>
+                <li><span class="mono">Drag Screen</span> Aim camera</li>
+                <li><span class="mono">解 SLASH</span> Fire flying slashes</li>
+                <li><span class="mono">捌 CLEAVE</span> Hold in close range</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Game Over Overlay -->
+      <div id="gameover-overlay" class="hidden" role="dialog" aria-modal="true" aria-labelledby="gameover-title">
+        <div class="title-scrim"></div>
+        <div class="title-card compact-card">
+          <div class="title-jp-line">敗北</div>
+          <h2 id="gameover-title">EXORCISED</h2>
+          <p id="gameover-stats" class="title-desc mono">Wave 1 · 0 Exorcised</p>
+          <div class="mode-actions">
+            <button id="btn-retry-survival" type="button" class="primary-btn">
+              <span class="btn-jp">再戦</span>
+              <span class="btn-text">
+                <strong>Retry Survival</strong>
+                <small>Begin again at Wave 1</small>
+              </span>
+            </button>
+            <button id="btn-switch-sandbox" type="button" class="secondary-btn">
+              <span class="btn-jp">鍛錬</span>
+              <span class="btn-text">
+                <strong>Open Sandbox</strong>
+                <small>Practice Cleave &amp; Dismantle</small>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,681 @@
+import * as THREE from 'three';
+import type { CombatTarget, TechniqueVfxHooks } from '../techniques/CursedTechnique';
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  gravity: number;
+  bounce: boolean;
+}
+
+interface FloatingPopup {
+  el: HTMLElement;
+  worldPos: THREE.Vector3;
+  velY: number;
+  life: number;
+  maxLife: number;
+}
+
+interface TransientSlash {
+  group: THREE.Group;
+  life: number;
+  maxLife: number;
+}
+
+interface SlashScar {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+}
+
+/**
+ * Manages all 3D visual effects for Sukuna's Shrine:
+ * - Tapered glowing crescent Dismantle projectiles
+ * - Dynamic crimson Cleave spiderweb / grid cage during touch & hold
+ * - Diced shatter debris shards with gravity & bounce
+ * - Malevolent Shrine 3D pagoda/skull monument & open-barrier ground sigil
+ * - Slash scars, impact flash, Domain banner, and projected floating damage numbers
+ */
+export class VfxManager implements TechniqueVfxHooks {
+  private readonly slashGeo: THREE.BufferGeometry;
+  private readonly slashCoreGeo: THREE.BufferGeometry;
+  private readonly shardGeo = new THREE.BoxGeometry(1, 1, 1);
+  private readonly sparkGeo = new THREE.OctahedronGeometry(0.11, 0);
+  private readonly scarGeo = new THREE.PlaneGeometry(1, 0.14);
+
+  private readonly particles: Particle[] = [];
+  private readonly popups: FloatingPopup[] = [];
+  private readonly transientSlashes: TransientSlash[] = [];
+  private readonly scars: SlashScar[] = [];
+
+  private readonly cleaveGroup = new THREE.Group();
+  private readonly cleaveLines: THREE.LineSegments;
+  private readonly cleavePalmOrb: THREE.Mesh;
+  private readonly cleaveLineMat: THREE.LineBasicMaterial;
+
+  private readonly shrineGroup = new THREE.Group();
+  private readonly shrineRing: THREE.Mesh;
+  private shrineTargetY = 0;
+
+  private readonly worldLabelsEl: HTMLElement | null;
+  private readonly impactFlashEl: HTMLElement | null;
+  private readonly domainBannerEl: HTMLElement | null;
+  private readonly domainVignetteEl: HTMLElement | null;
+
+  private impactFlashTimer = 0;
+  private nextSlashId = 1;
+  private readonly baseFogColor = new THREE.Color(0x0b0a12);
+  private readonly domainFogColor = new THREE.Color(0x2d060d);
+  private readonly projVec = new THREE.Vector3();
+
+  constructor(private readonly scene: THREE.Scene) {
+    this.worldLabelsEl = document.getElementById('world-labels');
+    this.impactFlashEl = document.getElementById('impact-flash');
+    this.domainBannerEl = document.getElementById('domain-banner');
+    this.domainVignetteEl = document.getElementById('domain-vignette');
+
+    this.slashGeo = this.buildCrescentGeometry(2.3, 0.42, 16);
+    this.slashCoreGeo = this.buildCrescentGeometry(2.15, 0.14, 16);
+
+    // Cleave 3D spiderweb / grid overlay
+    const maxSegments = 48;
+    const linePos = new Float32Array(maxSegments * 2 * 3);
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
+    this.cleaveLineMat = new THREE.LineBasicMaterial({
+      color: 0xff2647,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthTest: false,
+    });
+    this.cleaveLines = new THREE.LineSegments(lineGeo, this.cleaveLineMat);
+    this.cleaveLines.renderOrder = 10;
+
+    this.cleavePalmOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 12, 12),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+
+    this.cleaveGroup.add(this.cleaveLines, this.cleavePalmOrb);
+    this.cleaveGroup.visible = false;
+    this.scene.add(this.cleaveGroup);
+
+    // Malevolent Shrine 3D Monument
+    const { group, ring } = this.buildMalevolentShrine();
+    this.shrineGroup = group;
+    this.shrineRing = ring;
+    this.shrineGroup.visible = false;
+    this.shrineRing.visible = false;
+    this.scene.add(this.shrineGroup, this.shrineRing);
+  }
+
+  private buildCrescentGeometry(width: number, thickness: number, segments: number): THREE.BufferGeometry {
+    const positions: number[] = [];
+    const indices: number[] = [];
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const angle = (t - 0.5) * Math.PI * 0.92;
+      const taper = Math.sin(t * Math.PI);
+      const x = Math.sin(angle) * (width * 0.56);
+      const zFront = Math.cos(angle) * 0.42;
+      const zBack = zFront - thickness * taper;
+      positions.push(x, 0, zFront, x, 0, zBack);
+      if (i < segments) {
+        const a = i * 2;
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  private buildMalevolentShrine(): { group: THREE.Group; ring: THREE.Mesh } {
+    const group = new THREE.Group();
+    const darkWood = new THREE.MeshStandardMaterial({
+      color: 0x1a0b0e,
+      roughness: 0.72,
+      metalness: 0.25,
+    });
+    const crimsonLacquer = new THREE.MeshStandardMaterial({
+      color: 0x8f1126,
+      roughness: 0.45,
+      metalness: 0.35,
+      emissive: 0x2b0309,
+    });
+    const boneMat = new THREE.MeshStandardMaterial({
+      color: 0xe6dccb,
+      roughness: 0.55,
+      metalness: 0.1,
+    });
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: 0xff2647,
+      transparent: true,
+      opacity: 0.92,
+    });
+
+    // Stone dais base
+    const base = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.4, 8.2), darkWood);
+    base.position.y = 0.7;
+    group.add(base);
+
+    // 4 Corner Pillars
+    for (const sx of [-3.6, 3.6]) {
+      for (const sz of [-2.4, 2.4]) {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 5.2, 10), crimsonLacquer);
+        col.position.set(sx, 3.9, sz);
+        group.add(col);
+      }
+    }
+
+    // Inner shrine sanctuary dark core with glowing eyes slit
+    const core = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.4, 3.0), darkWood);
+    core.position.set(0, 3.1, 0);
+    group.add(core);
+
+    const mawGlow = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.1, 0.12), glowMat);
+    mawGlow.position.set(0, 2.8, 1.56);
+    group.add(mawGlow);
+
+    // Lower curved pagoda roof
+    const roof1 = new THREE.Mesh(new THREE.ConeGeometry(8.2, 2.3, 4), darkWood);
+    roof1.rotation.y = Math.PI / 4;
+    roof1.scale.set(1.05, 1, 0.85);
+    roof1.position.y = 7.2;
+    group.add(roof1);
+
+    // Ridge accent
+    const ridge1 = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.35, 0.45), crimsonLacquer);
+    ridge1.position.y = 6.3;
+    group.add(ridge1);
+
+    // Upper roof tier
+    const roof2 = new THREE.Mesh(new THREE.ConeGeometry(5.6, 2.2, 4), darkWood);
+    roof2.rotation.y = Math.PI / 4;
+    roof2.scale.set(1.1, 1, 0.82);
+    roof2.position.y = 9.4;
+    group.add(roof2);
+
+    // Stylized Horned Skull Motif on front eaves
+    for (let i = -1; i <= 1; i += 2) {
+      const skull = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 0), boneMat);
+      skull.scale.set(0.95, 1.1, 0.8);
+      skull.position.set(i * 0.0, 5.8, 2.75);
+      if (i === -1) group.add(skull);
+
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.24, 2.1, 6), boneMat);
+      horn.position.set(i * 1.15, 6.65, 2.85);
+      horn.rotation.z = -i * 0.65;
+      horn.rotation.x = 0.25;
+      group.add(horn);
+
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), glowMat);
+      eye.position.set(i * 0.34, 5.9, 3.45);
+      group.add(eye);
+    }
+
+    // Open-Barrier glowing ground sigil ring
+    const ringGeo = new THREE.RingGeometry(24.8, 26.2, 72);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xff2647,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.y = 0.08;
+
+    return { group, ring };
+  }
+
+  public spawnDismantleMesh(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    rollAngle: number,
+    scale = 1,
+  ): { id: number; update(pos: THREE.Vector3, dir: THREE.Vector3): void; remove(): void } {
+    const id = this.nextSlashId++;
+    const group = new THREE.Group();
+
+    const outer = new THREE.Mesh(
+      this.slashGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xff1f45,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const core = new THREE.Mesh(
+      this.slashCoreGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.98,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    core.position.y = 0.01;
+    group.add(outer, core);
+    group.scale.setScalar(scale);
+
+    const align = (pos: THREE.Vector3, dir: THREE.Vector3) => {
+      group.position.copy(pos);
+      const target = pos.clone().add(dir);
+      group.lookAt(target);
+      group.rotateZ(rollAngle);
+    };
+
+    align(origin, direction);
+    this.scene.add(group);
+
+    return {
+      id,
+      update: align,
+      remove: () => {
+        this.scene.remove(group);
+        outer.material.dispose();
+        core.material.dispose();
+      },
+    };
+  }
+
+  public spawnHitSparks(pos: THREE.Vector3, color: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 1,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(this.sparkGeo, mat);
+      mesh.position.copy(pos);
+      mesh.scale.setScalar(0.6 + Math.random() * 0.9);
+      this.scene.add(mesh);
+      const vel = new THREE.Vector3(
+        (Math.random() - 0.5) * 14,
+        2.5 + Math.random() * 8,
+        (Math.random() - 0.5) * 14,
+      );
+      this.particles.push({
+        mesh,
+        vel,
+        rotVel: new THREE.Vector3(6, 8, 5),
+        life: 0,
+        maxLife: 0.25 + Math.random() * 0.28,
+        gravity: 20,
+        bounce: false,
+      });
+    }
+  }
+
+  public spawnSlashScar(
+    pos: THREE.Vector3,
+    normal: THREE.Vector3,
+    angle: number,
+    length: number,
+  ): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xff2647,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.scarGeo, mat);
+    mesh.scale.set(length, 1, 1);
+    mesh.position.copy(pos).addScaledVector(normal, 0.04);
+    mesh.lookAt(mesh.position.clone().add(normal));
+    mesh.rotateZ(angle);
+    this.scene.add(mesh);
+    this.scars.push({ mesh, life: 0, maxLife: 1.4 });
+  }
+
+  public updateCleaveGrid(
+    active: boolean,
+    target: CombatTarget | null,
+    progress: number,
+    handPos: THREE.Vector3,
+  ): void {
+    if (!active || !target || !target.isAlive) {
+      this.cleaveGroup.visible = false;
+      return;
+    }
+
+    this.cleaveGroup.visible = true;
+    const posAttr = this.cleaveLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    arr.fill(0);
+
+    const cx = target.position.x;
+    const cy = target.position.y + target.height * 0.52;
+    const cz = target.position.z;
+    const r = target.radius * (1.18 + (1 - progress) * 0.22);
+    const halfH = target.height * 0.56;
+
+    // Number of crimson cut planes grows as touch-and-hold tightens (6 -> 44)
+    const segCount = Math.min(46, Math.floor(6 + progress * 40));
+    let ptr = 0;
+
+    for (let i = 0; i < segCount; i++) {
+      const theta = i * 2.39996 + progress * 1.4;
+      const band = ((i % 7) / 6 - 0.5) * 2 * halfH;
+      const tilt = ((i % 5) - 2) * 0.32;
+
+      const ox = Math.cos(theta) * r;
+      const oz = Math.sin(theta) * r;
+      const tx = -Math.sin(theta) * r * 1.18;
+      const tz = Math.cos(theta) * r * 1.18;
+
+      // Start vertex
+      arr[ptr++] = cx + ox - tx;
+      arr[ptr++] = cy + band - tilt * r;
+      arr[ptr++] = cz + oz - tz;
+
+      // End vertex
+      arr[ptr++] = cx + ox + tx;
+      arr[ptr++] = cy + band + tilt * r;
+      arr[ptr++] = cz + oz + tz;
+    }
+
+    posAttr.needsUpdate = true;
+    this.cleaveLineMat.color.setHex(progress > 0.8 ? 0xffffff : 0xff2647);
+    this.cleaveLineMat.opacity = 0.55 + progress * 0.45;
+
+    this.cleavePalmOrb.position.copy(handPos);
+    const pulse = 0.7 + progress * 1.4 + Math.sin(performance.now() * 0.03) * 0.25;
+    this.cleavePalmOrb.scale.setScalar(pulse);
+  }
+
+  public spawnDicedShatter(target: CombatTarget, isPillar: boolean, intensity: number): void {
+    const count = isPillar ? 24 : 18;
+    const baseColor = isPillar ? 0x5c606b : target.armor > 0.4 ? 0x262933 : 0x1e0c14;
+    const seamColor = 0xff2647;
+    const cy = target.position.y + target.height * 0.5;
+
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: i % 4 === 0 ? seamColor : baseColor,
+        roughness: 0.6,
+        metalness: 0.25,
+        emissive: i % 4 === 0 ? 0x8f0f24 : 0x140407,
+        transparent: true,
+        opacity: 1,
+      });
+      const mesh = new THREE.Mesh(this.shardGeo, mat);
+      const sx = (isPillar ? 0.42 : 0.24) * (0.6 + Math.random() * 1.1);
+      const sy = (isPillar ? 0.36 : 0.22) * (0.6 + Math.random() * 1.1);
+      const sz = (isPillar ? 0.42 : 0.24) * (0.6 + Math.random() * 1.1);
+      mesh.scale.set(sx, sy, sz);
+      mesh.position.set(
+        target.position.x + (Math.random() - 0.5) * target.radius * 1.4,
+        cy + (Math.random() - 0.5) * target.height * 0.75,
+        target.position.z + (Math.random() - 0.5) * target.radius * 1.4,
+      );
+      this.scene.add(mesh);
+
+      const angle = Math.random() * Math.PI * 2;
+      const spd = (4 + Math.random() * 8) * intensity;
+      this.particles.push({
+        mesh,
+        vel: new THREE.Vector3(Math.cos(angle) * spd, 4 + Math.random() * 7 * intensity, Math.sin(angle) * spd),
+        rotVel: new THREE.Vector3(
+          (Math.random() - 0.5) * 12,
+          (Math.random() - 0.5) * 12,
+          (Math.random() - 0.5) * 12,
+        ),
+        life: 0,
+        maxLife: 1.0 + Math.random() * 0.7,
+        gravity: 22,
+        bounce: true,
+      });
+    }
+  }
+
+  public spawnDomainMonument(center: THREE.Vector3, _radius: number): void {
+    this.shrineGroup.position.set(center.x, -10.5, center.z - 8.5);
+    this.shrineTargetY = 0;
+    this.shrineGroup.visible = true;
+
+    this.shrineRing.position.set(center.x, 0.08, center.z);
+    this.shrineRing.visible = true;
+  }
+
+  public updateDomainVisuals(active: boolean, remaining: number, _totalDuration: number): void {
+    const fog = this.scene.fog as THREE.FogExp2 | null;
+    if (active) {
+      this.shrineGroup.position.y = THREE.MathUtils.lerp(
+        this.shrineGroup.position.y,
+        this.shrineTargetY,
+        0.09,
+      );
+      if (this.shrineRing.material instanceof THREE.MeshBasicMaterial) {
+        this.shrineRing.material.opacity = 0.55 + Math.sin(performance.now() * 0.008) * 0.22;
+      }
+      if (fog) {
+        fog.color.lerp(this.domainFogColor, 0.05);
+      }
+      this.domainVignetteEl?.classList.add('active');
+      if (remaining < 1.2) {
+        this.shrineTargetY = -10;
+      }
+    } else {
+      if (this.shrineGroup.visible) {
+        this.shrineGroup.position.y -= 0.35;
+        if (this.shrineGroup.position.y < -11) {
+          this.shrineGroup.visible = false;
+          this.shrineRing.visible = false;
+        }
+      }
+      if (fog) {
+        fog.color.lerp(this.baseFogColor, 0.05);
+      }
+      this.domainVignetteEl?.classList.remove('active');
+    }
+  }
+
+  public spawnDomainRandomSlash(
+    center: THREE.Vector3,
+    radius: number,
+    targetPos?: THREE.Vector3,
+  ): void {
+    const pos = targetPos
+      ? targetPos.clone()
+      : new THREE.Vector3(
+          center.x + (Math.random() * 2 - 1) * radius * 0.78,
+          0.9 + Math.random() * 4.5,
+          center.z + (Math.random() * 2 - 1) * radius * 0.78,
+        );
+
+    const group = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({
+      color: Math.random() > 0.35 ? 0xff2647 : 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const arc = new THREE.Mesh(this.slashCoreGeo, mat);
+    arc.scale.set(targetPos ? 1.45 : 2.1, 1, 1.35);
+    group.add(arc);
+    group.position.copy(pos);
+    group.rotation.set(
+      (Math.random() - 0.5) * Math.PI,
+      Math.random() * Math.PI * 2,
+      (Math.random() - 0.5) * Math.PI,
+    );
+    this.scene.add(group);
+    this.transientSlashes.push({ group, life: 0, maxLife: 0.14 });
+  }
+
+  public spawnDamagePopup(
+    pos: THREE.Vector3,
+    text: string,
+    kind: 'dismantle' | 'resist' | 'cleave' | 'domain',
+  ): void {
+    if (!this.worldLabelsEl) return;
+    const el = document.createElement('div');
+    el.className = `dmg-popup ${kind}`;
+    el.textContent = text;
+    this.worldLabelsEl.appendChild(el);
+    this.popups.push({
+      el,
+      worldPos: pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.45, 0.35, 0)),
+      velY: kind === 'cleave' ? 2.4 : 1.7,
+      life: 0,
+      maxLife: kind === 'cleave' ? 0.95 : 0.65,
+    });
+  }
+
+  public triggerImpactFlash(duration = 0.14): void {
+    this.impactFlashTimer = Math.max(this.impactFlashTimer, duration);
+    this.impactFlashEl?.classList.add('active');
+  }
+
+  public triggerDomainBanner(show: boolean): void {
+    this.domainBannerEl?.classList.toggle('show', show);
+    if (show) {
+      window.setTimeout(() => {
+        this.domainBannerEl?.classList.remove('show');
+      }, 2600);
+    }
+  }
+
+  public update(dt: number, camera: THREE.PerspectiveCamera, width: number, height: number): void {
+    if (this.impactFlashTimer > 0) {
+      this.impactFlashTimer -= dt;
+      if (this.impactFlashTimer <= 0) {
+        this.impactFlashEl?.classList.remove('active');
+      }
+    }
+
+    // Update particles / diced shards
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life += dt;
+      p.vel.y -= p.gravity * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.rotation.x += p.rotVel.x * dt;
+      p.mesh.rotation.y += p.rotVel.y * dt;
+      p.mesh.rotation.z += p.rotVel.z * dt;
+
+      if (p.bounce && p.mesh.position.y < 0.12) {
+        p.mesh.position.y = 0.12;
+        p.vel.y *= -0.35;
+        p.vel.x *= 0.72;
+        p.vel.z *= 0.72;
+      }
+
+      const alpha = Math.max(0, 1 - p.life / p.maxLife);
+      if (p.mesh.material instanceof THREE.Material && 'opacity' in p.mesh.material) {
+        (p.mesh.material as THREE.MeshBasicMaterial | THREE.MeshStandardMaterial).opacity = alpha;
+      }
+
+      if (p.life >= p.maxLife) {
+        this.scene.remove(p.mesh);
+        if (p.mesh.material instanceof THREE.Material) p.mesh.material.dispose();
+        this.particles.splice(i, 1);
+      }
+    }
+
+    // Update transient Domain slashes
+    for (let i = this.transientSlashes.length - 1; i >= 0; i--) {
+      const s = this.transientSlashes[i];
+      s.life += dt;
+      const t = s.life / s.maxLife;
+      const child = s.group.children[0] as THREE.Mesh;
+      if (child?.material instanceof THREE.MeshBasicMaterial) {
+        child.material.opacity = Math.max(0, 1 - t);
+      }
+      s.group.scale.multiplyScalar(1 + dt * 3);
+      if (s.life >= s.maxLife) {
+        this.scene.remove(s.group);
+        if (child?.material instanceof THREE.Material) child.material.dispose();
+        this.transientSlashes.splice(i, 1);
+      }
+    }
+
+    // Update slash scars
+    for (let i = this.scars.length - 1; i >= 0; i--) {
+      const s = this.scars[i];
+      s.life += dt;
+      if (s.mesh.material instanceof THREE.MeshBasicMaterial) {
+        s.mesh.material.opacity = Math.max(0, 0.85 * (1 - s.life / s.maxLife));
+      }
+      if (s.life >= s.maxLife) {
+        this.scene.remove(s.mesh);
+        if (s.mesh.material instanceof THREE.Material) s.mesh.material.dispose();
+        this.scars.splice(i, 1);
+      }
+    }
+
+    // Update projected 2D damage popups
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const pop = this.popups[i];
+      pop.life += dt;
+      pop.worldPos.y += pop.velY * dt;
+      pop.velY *= Math.max(0, 1 - dt * 2.5);
+
+      this.projVec.copy(pop.worldPos).project(camera);
+      if (this.projVec.z >= 1 || this.projVec.z <= -1) {
+        pop.el.style.opacity = '0';
+      } else {
+        const x = (this.projVec.x * 0.5 + 0.5) * width;
+        const y = (-this.projVec.y * 0.5 + 0.5) * height;
+        pop.el.style.left = `${x.toFixed(1)}px`;
+        pop.el.style.top = `${y.toFixed(1)}px`;
+        pop.el.style.opacity = String(Math.max(0, 1 - pop.life / pop.maxLife));
+      }
+
+      if (pop.life >= pop.maxLife) {
+        pop.el.remove();
+        this.popups.splice(i, 1);
+      }
+    }
+  }
+
+  public clearTransient(): void {
+    for (const p of this.particles) {
+      this.scene.remove(p.mesh);
+      if (p.mesh.material instanceof THREE.Material) p.mesh.material.dispose();
+    }
+    this.particles.length = 0;
+    for (const s of this.transientSlashes) {
+      this.scene.remove(s.group);
+    }
+    this.transientSlashes.length = 0;
+    for (const s of this.scars) {
+      this.scene.remove(s.mesh);
+    }
+    this.scars.length = 0;
+    for (const pop of this.popups) {
+      pop.el.remove();
+    }
+    this.popups.length = 0;
+    this.cleaveGroup.visible = false;
+    this.shrineGroup.visible = false;
+    this.shrineRing.visible = false;
+    this.domainVignetteEl?.classList.remove('active');
+    this.domainBannerEl?.classList.remove('show');
+    this.impactFlashEl?.classList.remove('active');
+  }
+}

@@ -1,0 +1,134 @@
+import * as THREE from 'three';
+import { Enemy, type EnemyKind } from './Enemy';
+
+/**
+ * Manages Cursed Spirit wave spawning (Wave Survival) and training dummies /
+ * on-demand spawning (Sandbox Dojo).
+ */
+export class EnemyManager {
+  public readonly enemies: Enemy[] = [];
+  private nextId = 1;
+  private readonly labelsContainer: HTMLElement | null;
+
+  public wave = 1;
+  private waveDelayTimer = 0;
+
+  constructor(private readonly scene: THREE.Scene) {
+    this.labelsContainer = document.getElementById('world-labels');
+  }
+
+  public spawn(kind: EnemyKind, pos: THREE.Vector3): Enemy {
+    const enemy = new Enemy(`curse_${this.nextId++}`, kind, pos, this.labelsContainer);
+    this.enemies.push(enemy);
+    this.scene.add(enemy.group);
+    return enemy;
+  }
+
+  public spawnInFront(kind: EnemyKind, playerPos: THREE.Vector3, forward: THREE.Vector3, dist = 9): Enemy {
+    const pos = playerPos.clone().addScaledVector(forward, dist);
+    pos.y = 0;
+    pos.x = Math.max(-28, Math.min(28, pos.x + (Math.random() - 0.5) * 3.5));
+    pos.z = Math.max(-28, Math.min(28, pos.z + (Math.random() - 0.5) * 3.5));
+    return this.spawn(kind, pos);
+  }
+
+  public clearAll(): void {
+    for (const e of this.enemies) {
+      this.scene.remove(e.group);
+      e.dispose();
+    }
+    this.enemies.length = 0;
+    this.waveDelayTimer = 0;
+  }
+
+  public clearLiveNonDummies(): void {
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (!e.isDummy) {
+        this.scene.remove(e.group);
+        e.dispose();
+        this.enemies.splice(i, 1);
+      }
+    }
+  }
+
+  public setupSandbox(): void {
+    this.clearAll();
+    this.wave = 0;
+    // Close-range Armored Dummy right ahead so Cleave touch-and-hold is immediately reachable
+    this.spawn('armored_dummy', new THREE.Vector3(0, 0, -0.4));
+    // Ranged targets for Dismantle flying slash practice
+    this.spawn('dummy', new THREE.Vector3(-5.8, 0, -7.2));
+    this.spawn('armored_dummy', new THREE.Vector3(5.8, 0, -7.2));
+    this.spawn('dummy', new THREE.Vector3(0, 0, -14.5));
+  }
+
+  public startWaveSurvival(): void {
+    this.clearAll();
+    this.wave = 1;
+    this.spawnWave(1);
+  }
+
+  private spawnWave(waveNum: number): void {
+    const gruntCount = 3 + Math.min(6, waveNum);
+    const armoredCount = waveNum >= 1 ? Math.min(4, Math.ceil(waveNum * 0.65)) : 0;
+    const agileCount = waveNum >= 2 ? Math.min(4, waveNum - 1) : 0;
+
+    const place = (kind: EnemyKind, idx: number, total: number, radius: number) => {
+      const angle = (idx / Math.max(1, total)) * Math.PI * 2 + Math.random() * 0.4;
+      const pos = new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius - 4);
+      pos.x = Math.max(-28, Math.min(28, pos.x));
+      pos.z = Math.max(-28, Math.min(28, pos.z));
+      this.spawn(kind, pos);
+    };
+
+    for (let i = 0; i < gruntCount; i++) place('grunt', i, gruntCount, 15 + Math.random() * 5);
+    for (let i = 0; i < armoredCount; i++) place('armored', i, armoredCount, 19 + Math.random() * 4);
+    for (let i = 0; i < agileCount; i++) place('agile', i, agileCount, 17 + Math.random() * 5);
+  }
+
+  public getLivingEnemyCount(): number {
+    let count = 0;
+    for (const e of this.enemies) {
+      if (e.isAlive && !e.isDummy) count++;
+    }
+    return count;
+  }
+
+  public update(
+    dt: number,
+    mode: 'survival' | 'sandbox' | 'menu',
+    playerPos: THREE.Vector3,
+    arenaHalfSize: number,
+    onAttackPlayer: (dmg: number) => void,
+    onWaveCleared: (newWave: number) => void,
+  ): void {
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      e.update(dt, playerPos, arenaHalfSize, onAttackPlayer);
+      if (!e.isAlive && !e.isDummy) {
+        this.scene.remove(e.group);
+        e.dispose();
+        this.enemies.splice(i, 1);
+      }
+    }
+
+    if (mode === 'survival') {
+      if (this.enemies.length === 0) {
+        this.waveDelayTimer += dt;
+        if (this.waveDelayTimer >= 1.4) {
+          this.waveDelayTimer = 0;
+          this.wave++;
+          this.spawnWave(this.wave);
+          onWaveCleared(this.wave);
+        }
+      }
+    }
+  }
+
+  public projectLabels(camera: THREE.PerspectiveCamera, width: number, height: number): void {
+    for (const e of this.enemies) {
+      e.projectLabel(camera, width, height);
+    }
+  }
+}

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { GlbModelLoader, type LoadedGlbCharacter } from '../rendering/GlbModelLoader';
+import { buildAnatomicalHumanoid, type ArticulatedHumanoid } from '../rendering/HumanoidRigBuilder';
 import type { SorcererId } from '../techniques/CursedTechnique';
+import { createFresnelBarrierMaterial } from '../vfx/CursedShaders';
 import type { ViewmodelPose } from './FirstPersonHands';
 
 interface Afterimage {
@@ -11,17 +14,17 @@ const SORCERER_PALETTES: Record<
   SorcererId,
   { coat: number; inner: number; sash: number; hair: number; accent: number; blindfold?: boolean; hood?: boolean }
 > = {
-  sukuna: { coat: 0x15141c, inner: 0xe6dfd6, sash: 0x9c1127, hair: 0xd98f88, accent: 0xdc143c },
-  yuji: { coat: 0xeceae4, inner: 0x181820, sash: 0xdc143c, hair: 0xe2928c, accent: 0xff2647, hood: true },
-  gojo: { coat: 0x111521, inner: 0x181e30, sash: 0x38bdf8, hair: 0xf4f7ff, accent: 0x38bdf8, blindfold: true },
-  megumi: { coat: 0x121826, inner: 0x1b2336, sash: 0x4f46e5, hair: 0x14161e, accent: 0x6366f1 },
-  geto: { coat: 0x141218, inner: 0x1e1a22, sash: 0xd4a438, hair: 0x121216, accent: 0xeab308 },
+  sukuna: { coat: 0xe6dfd6, inner: 0x15141c, sash: 0x9c1127, hair: 0xd98f88, accent: 0xdc143c },
+  yuji: { coat: 0xebe8e0, inner: 0x181820, sash: 0xdc143c, hair: 0xe2928c, accent: 0xff2647, hood: true },
+  gojo: { coat: 0x0f1420, inner: 0x161c2d, sash: 0x38bdf8, hair: 0xf4f7ff, accent: 0x38bdf8, blindfold: true },
+  megumi: { coat: 0x111726, inner: 0x182034, sash: 0x4f46e5, hair: 0x12151e, accent: 0x6366f1 },
+  geto: { coat: 0x131118, inner: 0x1c1820, sash: 0xd4a438, hair: 0x111116, accent: 0xeab308 },
 };
 
 /**
- * Articulated 3D Sorcerer rig supporting all 5 playable characters,
- * expressive sprint lean/banking, torso twist on attacks, heavy recoil kickback,
- * Gojo Infinity shield visual, and infinite-city free movement.
+ * Photorealistic articulated 3D Sorcerer rig built with smooth LatheGeometry/CapsuleGeometry
+ * anatomy, PBR fabric/skin/silver materials, 2-bone elbow & knee animation, Fresnel Infinity
+ * shield, and optional drop-in `.glb` SkinnedMesh + AnimationMixer support.
  */
 export class Player {
   public readonly group = new THREE.Group();
@@ -59,6 +62,7 @@ export class Player {
   public readonly simpleDomainRadius = 6.2;
   private readonly simpleDomainCounterCds = new Map<string, number>();
 
+  private readonly rig: ArticulatedHumanoid;
   private readonly torso: THREE.Group;
   private readonly leftArm: THREE.Group;
   private readonly rightArm: THREE.Group;
@@ -76,209 +80,172 @@ export class Player {
   private readonly yujiExtras = new THREE.Group();
   private readonly sukunaExtras = new THREE.Group();
   private readonly infinitySphere: THREE.Mesh;
+  private readonly infinityMat: THREE.ShaderMaterial;
   private readonly flightHalo: THREE.Mesh;
   private readonly afterimages: Afterimage[] = [];
-  private readonly afterimageGeo = new THREE.CapsuleGeometry(0.32, 1.15, 4, 8);
+  private readonly afterimageGeo = new THREE.CapsuleGeometry(0.28, 1.15, 6, 12);
+  private readonly glbLoader = new GlbModelLoader();
+  private activeGlb: LoadedGlbCharacter | null = null;
+  private readonly glbHolder = new THREE.Group();
 
   constructor(private readonly scene: THREE.Scene) {
     this.group.position.copy(this.position);
 
-    this.coatMat = new THREE.MeshStandardMaterial({ color: 0x15141c, roughness: 0.76 });
-    this.innerMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd6, roughness: 0.72 });
-    this.sashMat = new THREE.MeshStandardMaterial({ color: 0x9c1127, roughness: 0.52 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xdfbaa4, roughness: 0.65 });
-    this.hairMat = new THREE.MeshStandardMaterial({ color: 0xd98f88, roughness: 0.75 });
-    const inkMat = new THREE.MeshBasicMaterial({ color: 0x121015 });
-    const silverMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      metalness: 0.88,
-      roughness: 0.2,
-      emissive: 0x475569,
-      emissiveIntensity: 0.28,
+    this.rig = buildAnatomicalHumanoid({
+      skinColor: 0xdfb8a0,
+      coatColor: 0xe6dfd6,
+      pantsColor: 0x15141c,
+      bootColor: 0x101116,
+      sashColor: 0x9c1127,
+      hairColor: 0xd98f88,
+      emissiveAccent: 0xdc143c,
+      scale: 1.06,
     });
+    this.torso = this.rig.torso;
+    this.leftArm = this.rig.leftShoulder;
+    this.rightArm = this.rig.rightShoulder;
+    this.leftLeg = this.rig.leftHip;
+    this.rightLeg = this.rig.rightHip;
+    this.coatMat = this.rig.materials.coat;
+    this.innerMat = this.rig.materials.pants;
+    this.sashMat = this.rig.materials.sash;
+    this.hairMat = this.rig.materials.hair;
+    const silverMat = this.rig.materials.silver;
+
+    const inkMat = new THREE.MeshStandardMaterial({ color: 0x0e0d12, roughness: 0.72, metalness: 0.08 });
     const goldKesaMat = new THREE.MeshStandardMaterial({
       color: 0xd9a84e,
-      metalness: 0.45,
-      roughness: 0.42,
+      metalness: 0.52,
+      roughness: 0.34,
     });
 
-    this.leftLeg = new THREE.Group();
-    this.leftLeg.position.set(-0.2, 0.86, 0);
-    const lLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.86, 0.3), this.coatMat);
-    lLegMesh.position.y = -0.43;
-    lLegMesh.castShadow = true;
-    this.leftLeg.add(lLegMesh);
+    // Sculpted layered hair crown on headGroup
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.146, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.62), this.hairMat);
+    hairCap.position.set(0, 0.21, 0.005);
+    this.rig.headGroup.add(hairCap);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const lock = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.17, 7), this.hairMat);
+      lock.position.set(Math.cos(a) * 0.09, 0.31, Math.sin(a) * 0.08 + 0.02);
+      lock.rotation.set(Math.sin(a) * 0.45, 0, -Math.cos(a) * 0.45);
+      this.rig.headGroup.add(lock);
+    }
 
-    this.rightLeg = new THREE.Group();
-    this.rightLeg.position.set(0.2, 0.86, 0);
-    const rLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.86, 0.3), this.coatMat);
-    rLegMesh.position.y = -0.43;
-    rLegMesh.castShadow = true;
-    this.rightLeg.add(rLegMesh);
-
-    this.torso = new THREE.Group();
-    this.torso.position.y = 0.9;
-    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.82, 0.38), this.innerMat);
-    chest.position.y = 0.42;
-    chest.castShadow = true;
-    const coat = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.84, 0.43), this.coatMat);
-    coat.position.set(0, 0.4, 0.04);
-    coat.castShadow = true;
-    const sash = new THREE.Mesh(new THREE.BoxGeometry(0.79, 0.18, 0.45), this.sashMat);
-    sash.position.set(0, 0.04, 0);
-    this.torso.add(chest, coat, sash);
-
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.4), skinMat);
-    head.position.set(0, 1.08, 0);
-    head.castShadow = true;
-    const hair = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.42, 7), this.hairMat);
-    hair.position.set(0, 1.32, 0.04);
-    hair.rotation.x = 0.25;
-    const mark = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.42), inkMat);
-    mark.position.set(0, 1.18, 0);
-
-    // Gojo blindfold + spiky silver-white hair + silver Jujutsu buttons & Limitless silver-cyan motes
-    this.blindfoldMesh = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.44), inkMat);
-    this.blindfoldMesh.position.set(0, 1.1, -0.01);
+    // Gojo curved blindfold + spiky metallic silver-white hair + floating Limitless silver octahedrons
+    this.blindfoldMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.132, 0.072, 18), inkMat);
+    this.blindfoldMesh.scale.set(0.92, 1, 1.02);
+    this.blindfoldMesh.position.set(0, 0.205, 0.012);
     this.blindfoldMesh.visible = false;
+    this.rig.headGroup.add(this.blindfoldMesh);
 
     const silverHairMat = new THREE.MeshStandardMaterial({
-      color: 0xf1f5f9,
-      metalness: 0.35,
-      roughness: 0.3,
+      color: 0xf4f8ff,
+      metalness: 0.38,
+      roughness: 0.28,
       emissive: 0x38bdf8,
       emissiveIntensity: 0.18,
     });
-    for (const [sx, rz] of [
-      [-0.14, 0.38],
-      [0, 0],
-      [0.14, -0.38],
+    for (const [sx, rz, sz] of [
+      [-0.075, 0.35, 0.0],
+      [0, 0, -0.02],
+      [0.075, -0.35, 0.0],
+      [-0.04, 0.2, 0.05],
+      [0.04, -0.2, 0.05],
     ]) {
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.38, 5), silverHairMat);
-      spike.position.set(sx, 1.44, 0.02);
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.062, 0.21, 8), silverHairMat);
+      spike.position.set(sx, 0.36, sz);
       spike.rotation.z = rz;
       this.gojoExtras.add(spike);
     }
-    const gojoClasp = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.48), silverMat);
-    gojoClasp.position.set(0, 0.72, 0.02);
-    const gojoOrbL = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), silverMat);
-    gojoOrbL.position.set(-0.56, 1.08, 0.12);
+    const gojoOrbL = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), silverMat);
+    gojoOrbL.position.set(-0.36, 0.56, 0.06);
     const gojoOrbR = gojoOrbL.clone();
-    gojoOrbR.position.x = 0.56;
-    this.gojoExtras.add(gojoClasp, gojoOrbL, gojoOrbR);
+    gojoOrbR.position.x = 0.36;
+    this.gojoExtras.add(gojoOrbL, gojoOrbR);
     this.gojoExtras.visible = false;
 
-    // Modulo Yuji signature white parka hood + crimson scarf + silver knuckle accents
+    // Modulo Yuji sculpted parka hood + crimson scarf + silver belt buckle
     this.hoodMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.62, 0.52, 0.56),
-      new THREE.MeshStandardMaterial({ color: 0xf0eee8, roughness: 0.72 }),
+      new THREE.SphereGeometry(0.21, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.72),
+      new THREE.MeshStandardMaterial({ color: 0xedeae2, roughness: 0.75 }),
     );
-    this.hoodMesh.position.set(0, 1.12, 0.08);
+    this.hoodMesh.position.set(0, 0.22, 0.03);
     this.hoodMesh.visible = false;
+    this.rig.headGroup.add(this.hoodMesh);
 
     const yujiScarf = new THREE.Mesh(
-      new THREE.TorusGeometry(0.28, 0.075, 8, 16),
-      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.6 }),
+      new THREE.TorusGeometry(0.145, 0.042, 10, 18),
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.62 }),
     );
     yujiScarf.rotation.x = Math.PI / 2;
-    yujiScarf.position.set(0, 0.86, 0.02);
-    const yujiSilverTrim = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.06, 0.46), silverMat);
-    yujiSilverTrim.position.set(0, 0.22, 0.03);
-    this.yujiExtras.add(yujiScarf, yujiSilverTrim);
+    yujiScarf.position.set(0, 0.61, 0.01);
+    const yujiBuckle = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.016, 8, 20), silverMat);
+    yujiBuckle.rotation.x = Math.PI / 2;
+    yujiBuckle.position.set(0, 0.08, 0);
+    this.yujiExtras.add(yujiScarf, yujiBuckle);
     this.yujiExtras.visible = false;
 
-    // Megumi spiky navy hair + silver clasps
-    const megumiHairMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.4;
-      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 4), megumiHairMat);
-      sp.position.set(Math.cos(a) * 0.2, 1.34, Math.sin(a) * 0.18);
-      sp.rotation.z = -Math.cos(a) * 0.65;
+    // Megumi spiky obsidian hair + twin silver uniform clasps
+    const megumiHairMat = new THREE.MeshStandardMaterial({ color: 0x0d1322, roughness: 0.58 });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.3;
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.2, 6), megumiHairMat);
+      sp.position.set(Math.cos(a) * 0.11, 0.32, Math.sin(a) * 0.1);
+      sp.rotation.set(Math.sin(a) * 0.55, 0, -Math.cos(a) * 0.62);
       this.megumiExtras.add(sp);
     }
-    const megumiClasp1 = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 8), silverMat);
+    const megumiClasp1 = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.025, 10), silverMat);
     megumiClasp1.rotation.x = Math.PI / 2;
-    megumiClasp1.position.set(-0.14, 0.66, -0.22);
+    megumiClasp1.position.set(-0.08, 0.45, -0.15);
     const megumiClasp2 = megumiClasp1.clone();
-    megumiClasp2.position.x = 0.14;
+    megumiClasp2.position.x = 0.08;
     this.megumiExtras.add(megumiClasp1, megumiClasp2);
     this.megumiExtras.visible = false;
 
-    // Geto hair bun + gold Buddhist kesa sash + silver shoulder rings + orbiting spirit wisps
-    const getoBun = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), inkMat);
-    getoBun.position.set(0, 1.28, 0.26);
-    const kesa = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.16, 0.48), goldKesaMat);
-    kesa.position.set(0, 0.56, 0.02);
-    kesa.rotation.z = 0.52;
-    const getoRingL = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.03, 6, 14), silverMat);
-    getoRingL.position.set(-0.46, 0.82, 0);
+    // Geto sculpted top-knot bun + draped gold Buddhist kesa sash + silver rings
+    const getoBun = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 12), inkMat);
+    getoBun.position.set(0, 0.28, 0.14);
+    const kesa = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.048, 10, 22), goldKesaMat);
+    kesa.position.set(0, 0.34, 0);
+    kesa.rotation.set(0.32, 0.22, 0.72);
+    const getoRingL = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.015, 8, 16), silverMat);
+    getoRingL.position.set(-0.27, 0.54, 0);
     const getoRingR = getoRingL.clone();
-    getoRingR.position.x = 0.46;
-    this.getoExtras.add(getoBun, kesa, getoRingL, getoRingR);
+    getoRingR.position.x = 0.27;
+    this.getoExtras.add(kesa, getoRingL, getoRingR);
+    this.rig.headGroup.add(getoBun);
+    getoBun.name = 'geto_bun';
+    getoBun.visible = false;
     this.getoExtras.visible = false;
 
-    // Sukuna crimson-silver kimono lapels & shoulder plates
-    const sukunaLapelL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.62, 0.46), silverMat);
-    sukunaLapelL.position.set(-0.28, 0.52, 0.02);
-    sukunaLapelL.rotation.z = 0.22;
+    // Sukuna sculpted silver-edged kimono lapels & facial cursed markings
+    const sukunaLapelL = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.36, 4, 10), silverMat);
+    sukunaLapelL.position.set(-0.11, 0.36, -0.13);
+    sukunaLapelL.rotation.z = -0.26;
     const sukunaLapelR = sukunaLapelL.clone();
-    sukunaLapelR.position.x = 0.28;
-    sukunaLapelR.rotation.z = -0.22;
+    sukunaLapelR.position.x = 0.11;
+    sukunaLapelR.rotation.z = 0.26;
     this.sukunaExtras.add(sukunaLapelL, sukunaLapelR);
     this.sukunaExtras.visible = true;
 
-    this.torso.add(
-      head,
-      hair,
-      mark,
-      this.blindfoldMesh,
-      this.hoodMesh,
-      this.gojoExtras,
-      this.yujiExtras,
-      this.megumiExtras,
-      this.getoExtras,
-      this.sukunaExtras,
-    );
+    this.rig.headGroup.add(this.gojoExtras.children[0] ? new THREE.Group() : new THREE.Group());
+    // Attach head-space spikes vs torso-space extras cleanly
+    this.torso.add(this.yujiExtras, this.getoExtras, this.sukunaExtras);
+    this.rig.headGroup.add(this.gojoExtras, this.megumiExtras);
 
-    const makeArm = (side: -1 | 1) => {
-      const arm = new THREE.Group();
-      arm.position.set(side * 0.48, 0.72, 0);
-      const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.46, 0.26), this.coatMat);
-      sleeve.position.y = -0.18;
-      sleeve.castShadow = true;
-      const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.36, 0.18), skinMat);
-      forearm.position.y = -0.52;
-      const band = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.075, 0.2), silverMat);
-      band.position.y = -0.45;
-      arm.add(sleeve, forearm, band);
-      return arm;
-    };
-
-    this.leftArm = makeArm(-1);
-    this.rightArm = makeArm(1);
-    this.torso.add(this.leftArm, this.rightArm);
-
-    // Spatial Infinity Shield aura
-    this.infinitySphere = new THREE.Mesh(
-      new THREE.SphereGeometry(1.45, 18, 18),
-      new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.22,
-        wireframe: true,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
-    this.infinitySphere.position.y = 1.15;
+    // Live-action Fresnel Spatial Infinity Shield aura
+    this.infinityMat = createFresnelBarrierMaterial(0x38bdf8, 0.52, 2.4);
+    this.infinitySphere = new THREE.Mesh(new THREE.SphereGeometry(1.38, 28, 24), this.infinityMat);
+    this.infinitySphere.position.y = 1.08;
     this.infinitySphere.visible = false;
 
     // Gojo Limitless Flight levitation wind ring beneath feet
     this.flightHalo = new THREE.Mesh(
-      new THREE.RingGeometry(0.55, 0.92, 24),
+      new THREE.RingGeometry(0.55, 0.92, 32),
       new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.62,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -288,7 +255,7 @@ export class Player {
     this.flightHalo.position.y = 0.08;
     this.flightHalo.visible = false;
 
-    this.group.add(this.leftLeg, this.rightLeg, this.torso, this.infinitySphere, this.flightHalo);
+    this.group.add(this.rig.root, this.glbHolder, this.infinitySphere, this.flightHalo);
     this.scene.add(this.group);
   }
 
@@ -303,6 +270,7 @@ export class Player {
     this.coatMat.color.setHex(p.coat);
     this.innerMat.color.setHex(p.inner);
     this.sashMat.color.setHex(p.sash);
+    this.sashMat.emissive.setHex(p.accent);
     this.hairMat.color.setHex(p.hair);
     this.blindfoldMesh.visible = Boolean(p.blindfold);
     this.hoodMesh.visible = Boolean(p.hood);
@@ -310,7 +278,21 @@ export class Player {
     this.yujiExtras.visible = id === 'yuji';
     this.megumiExtras.visible = id === 'megumi';
     this.getoExtras.visible = id === 'geto';
+    const bun = this.rig.headGroup.getObjectByName('geto_bun');
+    if (bun) bun.visible = id === 'geto';
     this.sukunaExtras.visible = id === 'sukuna';
+
+    // Attempt optional drop-in photorealistic `.glb` SkinnedMesh replacement if user placed one in /public/models/
+    this.glbHolder.clear();
+    this.activeGlb = null;
+    this.rig.root.visible = true;
+    void this.glbLoader.loadOptionalCharacter(id, 1.84).then((loaded) => {
+      if (!loaded || this.currentSorcerer !== id) return;
+      this.activeGlb = loaded;
+      this.glbHolder.clear();
+      this.glbHolder.add(loaded.scene);
+      this.rig.root.visible = false;
+    });
   }
 
   public canFly(): boolean {
@@ -597,6 +579,25 @@ export class Player {
     const swing = this.isFlying ? 0.18 : Math.sin(this.walkPhase) * 0.62 * Math.min(1, moveMag);
     this.leftLeg.rotation.x = this.isFlying ? 0.22 : swing;
     this.rightLeg.rotation.x = this.isFlying ? -0.14 : -swing;
+    // Articulated knee flexion on stride / aerial hover
+    this.rig.leftKnee.rotation.x = this.isFlying ? 0.36 : Math.max(0, -swing) * 0.85;
+    this.rig.rightKnee.rotation.x = this.isFlying ? 0.22 : Math.max(0, swing) * 0.85;
+    // Subtle cloth coat hem sway
+    this.rig.coatHem.rotation.x = Math.min(0.28, moveMag * 0.18 + Math.abs(swing) * 0.14);
+    this.infinityMat.uniforms['uTime'].value += dt;
+
+    if (this.activeGlb) {
+      this.activeGlb.mixer.update(dt);
+      if (this.pose === 'slash_right' || this.pose === 'slash_left' || this.pose === 'world_release') {
+        this.activeGlb.playClip('attack');
+      } else if (this.pose === 'domain' || this.pose === 'fire_charge' || this.pose === 'world_chant') {
+        this.activeGlb.playClip('cast');
+      } else if (moveMag > 0.15) {
+        this.activeGlb.playClip('run');
+      } else {
+        this.activeGlb.playClip('idle');
+      }
+    }
 
     if (this.poseTimer > 0) {
       this.poseTimer -= dt;
@@ -612,22 +613,34 @@ export class Player {
 
     if (this.pose === 'slash_right' || this.pose === 'world_release') {
       this.rightArm.rotation.set(-1.45, -0.35, 0.5);
+      this.rig.rightElbow.rotation.x = -0.35;
       this.leftArm.rotation.set(0.25, 0, -0.2);
+      this.rig.leftElbow.rotation.x = -0.55;
     } else if (this.pose === 'slash_left') {
       this.leftArm.rotation.set(-1.45, 0.35, -0.5);
+      this.rig.leftElbow.rotation.x = -0.35;
       this.rightArm.rotation.set(0.25, 0, 0.2);
+      this.rig.rightElbow.rotation.x = -0.55;
     } else if (this.pose === 'cleave_hold') {
       this.rightArm.rotation.set(-1.55, 0.08, 0.1);
+      this.rig.rightElbow.rotation.x = -0.22;
       this.leftArm.rotation.set(-0.6, 0.3, -0.25);
+      this.rig.leftElbow.rotation.x = -0.7;
     } else if (this.pose === 'fire_charge') {
       this.leftArm.rotation.set(-1.45, 0.15, 0.2);
+      this.rig.leftElbow.rotation.x = -0.18;
       this.rightArm.rotation.set(-1.1, -0.45, -0.3);
+      this.rig.rightElbow.rotation.x = -0.95;
     } else if (this.pose === 'domain' || this.pose === 'world_chant') {
       this.rightArm.rotation.set(-1.15, -0.65, 0.1);
+      this.rig.rightElbow.rotation.x = -0.85;
       this.leftArm.rotation.set(-1.15, 0.65, -0.1);
+      this.rig.leftElbow.rotation.x = -0.85;
     } else {
       this.rightArm.rotation.set(-swing * 0.55, 0, 0.1);
+      this.rig.rightElbow.rotation.x = -0.32 - Math.max(0, swing) * 0.35;
       this.leftArm.rotation.set(swing * 0.55, 0, -0.1);
+      this.rig.leftElbow.rotation.x = -0.32 - Math.max(0, -swing) * 0.35;
     }
 
     for (let i = this.afterimages.length - 1; i >= 0; i--) {

@@ -285,32 +285,42 @@ export class Enemy implements CombatTarget {
     };
 
     if (kind === 'boss') {
-      // Upgraded Adapting General (Mahoraga): winged head fins, Sword of Extermination, Golden Dharma Wheel
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(1.65, 2.1, 1.15), this.bodyMat);
-      torso.position.y = 2.05;
+      // Sculpted Adapting General (Mahoraga): athletic Lathe torso, winged fins, tapered muscular arms, Sword of Extermination, Golden Dharma Wheel
+      const torsoPts = [
+        new THREE.Vector2(0.52, 0.0),
+        new THREE.Vector2(0.62, 0.65),
+        new THREE.Vector2(0.86, 1.45),
+        new THREE.Vector2(0.76, 1.95),
+        new THREE.Vector2(0.32, 2.2),
+      ];
+      const torso = new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 16), this.bodyMat);
+      torso.scale.set(1.12, 1, 0.72);
+      torso.position.y = 1.15;
       torso.castShadow = true;
       const sash = new THREE.Mesh(
-        new THREE.BoxGeometry(1.75, 0.9, 1.2),
-        new THREE.MeshStandardMaterial({ color: 0x15141c, roughness: 0.8 }),
+        new THREE.CylinderGeometry(0.68, 0.92, 1.15, 16),
+        new THREE.MeshStandardMaterial({ color: 0x13121a, roughness: 0.78 }),
       );
-      sash.position.y = 0.75;
-      const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), this.bodyMat);
-      head.position.y = 3.45;
-      const finL = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.16, 0.25), this.bodyMat);
-      finL.position.set(-0.62, 3.55, 0.05);
-      finL.rotation.z = 0.32;
+      sash.position.y = 0.62;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.46, 16, 14), this.bodyMat);
+      head.scale.set(0.88, 1.12, 1.05);
+      head.position.y = 3.48;
+      const finL = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.95, 8), this.bodyMat);
+      finL.position.set(-0.68, 3.58, 0.05);
+      finL.rotation.z = 1.15;
       const finR = finL.clone();
-      finR.position.x = 0.62;
-      finR.rotation.z = -0.32;
-      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.8, 0.45), this.bodyMat);
-      armL.position.set(-1.15, 2.0, 0);
+      finR.position.x = 0.68;
+      finR.rotation.z = -1.15;
+      const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 1.35, 6, 12), this.bodyMat);
+      armL.position.set(-1.12, 2.0, 0);
       const armR = new THREE.Group();
-      armR.position.set(1.15, 2.4, 0);
-      const armRMesh = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.8, 0.45), this.bodyMat);
+      armR.position.set(1.12, 2.4, 0);
+      const armRMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 1.35, 6, 12), this.bodyMat);
       armRMesh.position.y = -0.4;
-      const sword = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.2, 0.34), silverMat);
+      const sword = new THREE.Mesh(new THREE.ConeGeometry(0.16, 2.25, 6), silverMat);
+      sword.scale.set(0.55, 1, 1.4);
       sword.position.set(0.2, -1.1, 0.55);
-      sword.rotation.x = Math.PI * 0.32;
+      sword.rotation.x = Math.PI * 0.68;
       armR.add(armRMesh, sword);
       this.limbs.push(armL, armR);
 
@@ -318,14 +328,15 @@ export class Enemy implements CombatTarget {
       wheel.position.set(0, 4.45, -0.3);
       const goldMat = new THREE.MeshStandardMaterial({
         color: 0xdfb15b,
-        emissive: 0x5c3e0a,
-        metalness: 0.75,
-        roughness: 0.25,
+        emissive: 0x6e4a0c,
+        emissiveIntensity: 0.55,
+        metalness: 0.86,
+        roughness: 0.2,
       });
-      wheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.08, 8, 24), goldMat));
+      wheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.08, 10, 28), goldMat));
       for (let i = 0; i < 8; i++) {
         const angle = (i / 8) * Math.PI * 2;
-        const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.05, 6), goldMat);
+        const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.05, 8), goldMat);
         spoke.rotation.z = angle;
         wheel.add(spoke);
       }
@@ -334,121 +345,162 @@ export class Enemy implements CombatTarget {
       this.telegraphRing = addBossRing(0xdfb15b);
       this.group.add(torso, sash, head, finL, finR, armL, armR, wheel, this.telegraphRing);
     } else if (kind === 'volcano_boss') {
-      // Volcanic Disaster Boss (Jogo): crater volcano head, glowing magma core, single huge crimson eye, ember cloak
-      const cloakMat = new THREE.MeshStandardMaterial({ color: 0x2a1814, roughness: 0.85 });
-      const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff5a1f });
-      const body = new THREE.Mesh(new THREE.ConeGeometry(1.2, 2.4, 8), cloakMat);
-      body.position.y = 1.25;
+      // Sculpted Volcanic Disaster Boss (Jogo): draped ember mantle, organic volcano crater head, glowing HDR magma core, cyclops eye
+      const cloakMat = new THREE.MeshStandardMaterial({ color: 0x221410, roughness: 0.82, metalness: 0.08 });
+      const lavaMat = new THREE.MeshStandardMaterial({
+        color: 0xff5a1f,
+        emissive: 0xff4500,
+        emissiveIntensity: 2.2,
+        roughness: 0.3,
+      });
+      const cloakPts = [
+        new THREE.Vector2(1.18, 0.0),
+        new THREE.Vector2(0.96, 0.9),
+        new THREE.Vector2(0.84, 1.8),
+        new THREE.Vector2(0.55, 2.38),
+      ];
+      const body = new THREE.Mesh(new THREE.LatheGeometry(cloakPts, 18), cloakMat);
       body.castShadow = true;
-      const craterHead = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.78, 1.05, 10), this.bodyMat);
-      craterHead.position.y = 2.85;
-      const lavaTop = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.18, 10), lavaMat);
-      lavaTop.position.y = 3.4;
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), new THREE.MeshBasicMaterial({ color: 0xfff3b0 }));
-      eye.position.set(0, 2.75, 0.65);
-      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), new THREE.MeshBasicMaterial({ color: 0x111111 }));
-      pupil.position.set(0, 2.75, 0.84);
-      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.45, 0.36), this.bodyMat);
-      armL.position.set(-0.98, 1.9, 0);
+      const craterPts = [
+        new THREE.Vector2(0.42, 0.0),
+        new THREE.Vector2(0.76, 0.25),
+        new THREE.Vector2(0.68, 0.72),
+        new THREE.Vector2(0.46, 1.12),
+      ];
+      const craterHead = new THREE.Mesh(new THREE.LatheGeometry(craterPts, 16), this.bodyMat);
+      craterHead.position.y = 2.35;
+      const lavaTop = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 10), lavaMat);
+      lavaTop.scale.set(1, 0.45, 1);
+      lavaTop.position.y = 3.44;
+      const eye = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 14, 14),
+        new THREE.MeshStandardMaterial({ color: 0xfff3b0, emissive: 0xffcc66, emissiveIntensity: 1.4 }),
+      );
+      eye.position.set(0, 2.75, 0.62);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 10), new THREE.MeshBasicMaterial({ color: 0x0b0b0e }));
+      pupil.position.set(0, 2.75, 0.82);
+      const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 1.05, 6, 12), this.bodyMat);
+      armL.position.set(-0.92, 1.85, 0);
       const armR = armL.clone();
-      armR.position.x = 0.98;
+      armR.position.x = 0.92;
       this.limbs.push(armL, armR);
       this.telegraphRing = addBossRing(0xff5a1f);
       this.group.add(body, craterHead, lavaTop, eye, pupil, armL, armR, this.telegraphRing);
     } else if (kind === 'soul_boss') {
-      // Soul Transfiguration Boss (Mahito): pale stitched torso, slate-blue hair, shifting distorted blade arms
-      const hairMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.6 });
-      const stitchMat = new THREE.MeshBasicMaterial({ color: 0x1e1b4b });
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.75, 0.72), new THREE.MeshStandardMaterial({ color: 0x1e2230, roughness: 0.75 }));
+      // Sculpted Soul Transfiguration Boss (Mahito): sleek anatomical cloak, stitched pale cranium, sculpted shifting blade arms
+      const hairMat = new THREE.MeshStandardMaterial({ color: 0x5c6d84, roughness: 0.55 });
+      const stitchMat = new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.6 });
+      const torso = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.48, 1.1, 8, 14),
+        new THREE.MeshStandardMaterial({ color: 0x1a1e2b, roughness: 0.72 }),
+      );
       torso.position.y = 1.65;
       torso.castShadow = true;
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.68, 0.66), this.bodyMat);
-      head.position.y = 2.88;
-      const stitch = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 0.68), stitchMat);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 14), this.bodyMat);
+      head.scale.set(0.9, 1.08, 0.95);
+      head.position.y = 2.86;
+      const stitch = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.025, 8, 20), stitchMat);
+      stitch.rotation.x = Math.PI / 2;
       stitch.position.set(0, 2.84, 0);
-      const hair = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.15, 7), hairMat);
-      hair.position.set(-0.18, 3.1, -0.18);
+      const hair = new THREE.Mesh(new THREE.ConeGeometry(0.44, 1.1, 10), hairMat);
+      hair.position.set(-0.18, 3.02, -0.18);
       hair.rotation.z = 0.35;
-      const bladeL = new THREE.Mesh(new THREE.ConeGeometry(0.24, 2.15, 5), silverMat);
-      bladeL.position.set(-0.92, 1.75, 0.35);
+      const bladeL = new THREE.Mesh(new THREE.ConeGeometry(0.22, 2.15, 8), silverMat);
+      bladeL.position.set(-0.86, 1.75, 0.35);
       bladeL.rotation.x = Math.PI * 0.42;
       const bladeR = bladeL.clone();
-      bladeR.position.x = 0.92;
+      bladeR.position.x = 0.86;
       this.limbs.push(bladeL, bladeR);
       this.telegraphRing = addBossRing(0x818cf8);
       this.group.add(torso, head, stitch, hair, bladeL, bladeR, this.telegraphRing);
     } else if (kind === 'forest_boss') {
-      // Calamity Forest Boss (Hanami): ivory bark body, dark-wood eye antlers, wrapped shoulder flower bud
-      const barkMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.9 });
-      const flowerMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(1.75, 2.25, 1.2), this.bodyMat);
+      // Sculpted Calamity Forest Boss (Hanami): muscular curved torso, organic bark antlers, glowing emerald flower bud
+      const barkMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.88 });
+      const flowerMat = new THREE.MeshStandardMaterial({
+        color: 0x22c55e,
+        emissive: 0x16a34a,
+        emissiveIntensity: 1.5,
+        roughness: 0.4,
+      });
+      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.78, 1.25, 8, 16), this.bodyMat);
+      torso.scale.set(1.12, 1, 0.82);
       torso.position.y = 2.05;
       torso.castShadow = true;
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.82), this.bodyMat);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.46, 14, 14), this.bodyMat);
       head.position.y = 3.55;
-      const antlerL = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.45, 5), barkMat);
+      const antlerL = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.45, 8), barkMat);
       antlerL.position.set(-0.55, 4.15, 0.2);
       antlerL.rotation.z = 0.55;
       const antlerR = antlerL.clone();
       antlerR.position.x = 0.55;
       antlerR.rotation.z = -0.55;
-      const bud = new THREE.Mesh(new THREE.SphereGeometry(0.52, 10, 10), flowerMat);
-      bud.position.set(-1.12, 2.85, 0.15);
-      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.95, 0.52), barkMat);
-      armL.position.set(-1.18, 1.9, 0);
-      const armR = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.95, 0.52), this.bodyMat);
-      armR.position.set(1.18, 1.9, 0);
+      const bud = new THREE.Mesh(new THREE.SphereGeometry(0.48, 14, 14), flowerMat);
+      bud.position.set(-1.05, 2.85, 0.15);
+      const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 1.35, 6, 12), barkMat);
+      armL.position.set(-1.16, 1.9, 0);
+      const armR = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 1.35, 6, 12), this.bodyMat);
+      armR.position.set(1.16, 1.9, 0);
       this.limbs.push(armL, armR);
       this.telegraphRing = addBossRing(0x22c55e);
       this.group.add(torso, head, antlerL, antlerR, bud, armL, armR, this.telegraphRing);
     } else if (kind === 'finger_bearer') {
-      // Special-Grade Finger Bearer: pale muscular torso + glowing orange-crimson cursed core
-      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.56, 1.25, 6, 10), this.bodyMat);
+      // Special-Grade Finger Bearer: sculpted muscular torso + HDR glowing crimson-amber cursed core
+      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.54, 1.25, 8, 14), this.bodyMat);
       torso.position.y = 1.45;
       torso.castShadow = true;
-      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), accentMat);
+      const core = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.32, 1),
+        new THREE.MeshStandardMaterial({ color: 0xff6a1a, emissive: 0xff3b00, emissiveIntensity: 2.0 }),
+      );
       core.position.set(0, 1.65, 0.48);
-      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.2, 0.3), this.bodyMat);
-      armL.position.set(-0.78, 1.5, 0);
+      const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.92, 6, 10), this.bodyMat);
+      armL.position.set(-0.75, 1.5, 0);
       const armR = armL.clone();
-      armR.position.x = 0.78;
+      armR.position.x = 0.75;
       this.limbs.push(armL, armR);
       this.group.add(torso, core, armL, armR);
     } else if (kind === 'speedster') {
-      // Heavenly Restriction Assassin (Toji-style): sleek dark silhouette + silver Inverted Spear blade
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.15, 0.4), this.bodyMat);
+      // Heavenly Restriction Assassin (Toji-style): sleek sculpted athletic silhouette + metallic silver Inverted Spear
+      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.76, 6, 12), this.bodyMat);
+      torso.scale.set(1.1, 1, 0.78);
       torso.position.y = 1.3;
       torso.castShadow = true;
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.38, 0.38), new THREE.MeshStandardMaterial({ color: 0xdfb9a0, roughness: 0.65 }));
-      head.position.y = 2.05;
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.35, 0.24), silverMat);
-      blade.position.set(0.55, 1.25, 0.45);
-      blade.rotation.x = Math.PI * 0.38;
-      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.9, 0.22), this.bodyMat);
-      armL.position.set(-0.48, 1.35, 0);
+      const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.21, 14, 12),
+        new THREE.MeshStandardMaterial({ color: 0xdfb9a0, roughness: 0.58 }),
+      );
+      head.position.y = 2.02;
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.11, 1.35, 6), silverMat);
+      blade.scale.set(0.45, 1, 1.3);
+      blade.position.set(0.52, 1.25, 0.45);
+      blade.rotation.x = Math.PI * 0.62;
+      const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.68, 6, 10), this.bodyMat);
+      armL.position.set(-0.44, 1.35, 0);
       this.limbs.push(armL, blade);
       this.group.add(torso, head, blade, armL);
     } else if (kind === 'armored' || kind === 'armored_dummy') {
       const torso = new THREE.Mesh(
-        new THREE.BoxGeometry(this.radius * 1.4, this.height * 0.62, this.radius * 1.1),
+        new THREE.CapsuleGeometry(this.radius * 0.66, this.height * 0.36, 8, 14),
         this.bodyMat,
       );
       torso.position.y = this.height * 0.52;
       torso.castShadow = true;
-      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.35, 0.36), this.bodyMat);
-      armL.position.set(-this.radius * 0.95, this.height * 0.48, 0);
+      const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 1.0, 6, 10), this.bodyMat);
+      armL.position.set(-this.radius * 0.92, this.height * 0.48, 0);
       const armR = armL.clone();
-      armR.position.x = this.radius * 0.95;
+      armR.position.x = this.radius * 0.92;
       this.limbs.push(armL, armR);
       const plateTrim = new THREE.Mesh(
-        new THREE.BoxGeometry(this.radius * 1.48, 0.14, this.radius * 1.18),
+        new THREE.TorusGeometry(this.radius * 0.68, 0.06, 8, 20),
         accentMat,
       );
+      plateTrim.rotation.x = Math.PI / 2;
       plateTrim.position.y = this.height * 0.62;
-      const helm = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), this.bodyMat);
+      const helm = new THREE.Mesh(new THREE.OctahedronGeometry(0.44, 1), this.bodyMat);
       helm.position.y = this.height * 0.92;
-      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.25), accentMat);
-      eye.position.set(0, this.height * 0.92, 0.34);
+      const eye = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.32, 4, 8), accentMat);
+      eye.rotation.z = Math.PI / 2;
+      eye.position.set(0, this.height * 0.92, 0.36);
       this.group.add(torso, armL, armR, plateTrim, helm, eye);
 
       if (!this.isDummy) {
@@ -468,40 +520,43 @@ export class Enemy implements CombatTarget {
         this.telegraphRing = ring;
       }
     } else if (kind === 'agile') {
-      const body = new THREE.Mesh(new THREE.ConeGeometry(0.52, 1.85, 6), this.bodyMat);
+      const body = new THREE.Mesh(new THREE.ConeGeometry(0.48, 1.8, 12), this.bodyMat);
       body.position.y = 0.95;
       body.castShadow = true;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), this.bodyMat);
-      head.position.set(0, 1.7, 0.15);
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.18), accentMat);
-      visor.position.set(0, 1.72, 0.38);
-      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.95, 0.2), this.bodyMat);
-      armL.position.set(-0.48, 1.1, 0);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 12), this.bodyMat);
+      head.position.set(0, 1.7, 0.14);
+      const visor = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.28, 4, 8), accentMat);
+      visor.rotation.z = Math.PI / 2;
+      visor.position.set(0, 1.72, 0.36);
+      const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.72, 6, 10), this.bodyMat);
+      armL.position.set(-0.46, 1.1, 0);
       const armR = armL.clone();
-      armR.position.x = 0.48;
+      armR.position.x = 0.46;
       this.limbs.push(armL, armR);
       this.group.add(body, head, visor, armL, armR);
     } else if (kind === 'dummy') {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 2.0, 8), this.bodyMat);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 2.0, 12), this.bodyMat);
       post.position.y = 1.0;
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.15, 0.46), this.bodyMat);
+      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.72, 8, 14), this.bodyMat);
       torso.position.y = 1.45;
       torso.castShadow = true;
-      const band = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.5), accentMat);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.37, 0.045, 8, 18), accentMat);
+      band.rotation.x = Math.PI / 2;
       band.position.y = 1.45;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), this.bodyMat);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 14), this.bodyMat);
       head.position.y = 2.2;
       this.group.add(post, torso, band, head);
     } else {
-      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 0.85, 6, 8), this.bodyMat);
+      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 0.85, 8, 14), this.bodyMat);
       body.position.y = 0.95;
       body.castShadow = true;
-      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.85, 0.22), this.bodyMat);
-      armL.position.set(-0.52, 1.05, 0);
+      const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.66, 6, 10), this.bodyMat);
+      armL.position.set(-0.5, 1.05, 0);
       const armR = armL.clone();
-      armR.position.x = 0.52;
+      armR.position.x = 0.5;
       this.limbs.push(armL, armR);
-      const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.11, 0.22), accentMat);
+      const eyes = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.3, 4, 8), accentMat);
+      eyes.rotation.z = Math.PI / 2;
       eyes.position.set(0, 1.45, 0.34);
       this.group.add(body, armL, armR, eyes);
     }

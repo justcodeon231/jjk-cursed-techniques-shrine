@@ -19,8 +19,11 @@ import { MegumiTechnique } from '../techniques/MegumiTechnique';
 import { ModuloYujiTechnique } from '../techniques/ModuloYujiTechnique';
 import { ShrineTechnique } from '../techniques/ShrineTechnique';
 import { VfxManager } from '../vfx/VfxManager';
+import { EnvironmentLighting } from '../rendering/EnvironmentLighting';
+import { PostProcessingPipeline } from '../rendering/PostProcessingPipeline';
 import {
   ArenaManager,
+  sampleCitySolarState,
   type ArenaId,
   type SolarSpeedMode,
   type TimePreset,
@@ -61,6 +64,8 @@ export class GameEngine {
   private readonly enemies: EnemyManager;
   private readonly civilians: CivilianManager;
   private readonly vfx: VfxManager;
+  private readonly envLighting: EnvironmentLighting;
+  private readonly post: PostProcessingPipeline;
   private readonly registry: TechniqueRegistry;
   private readonly vows: BindingVowSystem;
   private readonly clash: DomainClashSystem;
@@ -129,6 +134,7 @@ export class GameEngine {
   private readonly slotSd: HTMLElement | null;
   private readonly slotDomain: HTMLElement | null;
   private readonly btnMaxDomain: HTMLElement | null;
+  private readonly btnGraphicsQuality: HTMLButtonElement | null;
   private readonly btnToggleSound: HTMLElement | null;
   private readonly btnToggleMusic: HTMLButtonElement | null;
   private readonly btnToggleHaptics: HTMLButtonElement | null;
@@ -175,6 +181,15 @@ export class GameEngine {
     this.civilians = new CivilianManager(this.scene);
     this.vfx = new VfxManager(this.scene);
     this.vfx.setBaseFogHex(this.arena.getMeta().baseFogHex);
+    this.envLighting = new EnvironmentLighting(this.renderer, this.scene);
+    this.post = new PostProcessingPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      window.innerWidth,
+      window.innerHeight,
+      window.innerWidth < 820,
+    );
     this.vows = new BindingVowSystem();
     this.clash = new DomainClashSystem();
     this.attachBuildingCrashHook();
@@ -253,6 +268,7 @@ export class GameEngine {
     this.slotSd = document.getElementById('slot-sd');
     this.slotDomain = document.getElementById('slot-domain');
     this.btnMaxDomain = document.getElementById('btn-max-domain');
+    this.btnGraphicsQuality = document.getElementById('btn-graphics-quality') as HTMLButtonElement | null;
     this.btnToggleSound = document.getElementById('btn-toggle-sound');
     this.btnToggleMusic = document.getElementById('btn-toggle-music') as HTMLButtonElement | null;
     this.btnToggleHaptics = document.getElementById('btn-toggle-haptics') as HTMLButtonElement | null;
@@ -264,6 +280,11 @@ export class GameEngine {
     this.btnWeather = document.getElementById('btn-weather') as HTMLButtonElement | null;
     this.fullscreenToast = document.getElementById('fullscreen-toast');
     this.gameOverStats = this.mustGet('gameover-stats');
+
+    if (this.btnGraphicsQuality) {
+      this.btnGraphicsQuality.textContent = this.post.quality.toUpperCase();
+      this.btnGraphicsQuality.classList.toggle('active', this.post.quality !== 'performance');
+    }
 
     if (this.btnToggleHaptics) {
       const on = this.haptics.isEnabled();
@@ -474,6 +495,13 @@ export class GameEngine {
     document.getElementById('btn-switch-sandbox')?.addEventListener('click', () => {
       this.audio.unlock();
       this.startGame('sandbox');
+    });
+    this.btnGraphicsQuality?.addEventListener('click', () => {
+      const next = this.post.cycleQuality(window.innerWidth, window.innerHeight);
+      if (this.btnGraphicsQuality) {
+        this.btnGraphicsQuality.textContent = next.toUpperCase();
+        this.btnGraphicsQuality.classList.toggle('active', next !== 'performance');
+      }
     });
     this.btnToggleSound?.addEventListener('click', () => {
       this.audio.unlock();
@@ -832,7 +860,7 @@ export class GameEngine {
     const h = window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+    this.post.resize(w, h);
   }
 
   private collectTargets(): CombatTarget[] {
@@ -840,6 +868,17 @@ export class GameEngine {
     for (const e of this.enemies.enemies) list.push(e);
     for (const p of this.arena.getActiveProps()) list.push(p);
     return list;
+  }
+
+  private syncEnvironmentLighting(): void {
+    const isCity = this.arena.isInfinite();
+    if (isCity) {
+      const solar = sampleCitySolarState(this.arena.getTimeOfDay());
+      this.envLighting.syncPosition(this.player.position);
+      this.envLighting.applySolarState(solar.sunDir, solar.nightFactor);
+    } else {
+      this.envLighting.setVisible(false);
+    }
   }
 
   private loop = (now: number): void => {
@@ -860,8 +899,9 @@ export class GameEngine {
       this.player.setBodyVisible(true);
       this.vfx.update(rawDt, this.camera, window.innerWidth, window.innerHeight);
       this.arena.update(rawDt, this.player.position);
+      this.syncEnvironmentLighting();
       this.vfx.setBaseFogHex(this.arena.getCurrentFogHex());
-      this.renderer.render(this.scene, this.camera);
+      this.post.render(rawDt);
       return;
     }
 
@@ -869,7 +909,8 @@ export class GameEngine {
       this.tickPlaying(rawDt);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.syncEnvironmentLighting();
+    this.post.render(rawDt);
     this.enemies.projectLabels(this.camera, window.innerWidth, window.innerHeight);
   };
 
@@ -964,6 +1005,7 @@ export class GameEngine {
         this.hitStopTimer = Math.max(this.hitStopTimer, dur);
         if (dur >= 0.08) {
           this.vfx.triggerMangaImpactFrame(0.095);
+          this.post.pulseChromatic(0.016);
           this.haptics.pulse('heavy');
         }
       },
@@ -1459,6 +1501,7 @@ export class GameEngine {
       timeOfDay: this.arena.getTimeOfDay(),
       timeLabel: this.arena.getTimeLabel(),
       weather: this.arena.getWeatherMode(),
+      graphicsQuality: this.post.quality,
       clashPhase: this.clash.phase,
       clashBalance: this.clash.clashBalance,
       unlockedTier: this.unlockedTier,
@@ -1481,5 +1524,7 @@ export class GameEngine {
 
   public destroy(): void {
     cancelAnimationFrame(this.rafId);
+    this.post.dispose();
+    this.envLighting.dispose();
   }
 }

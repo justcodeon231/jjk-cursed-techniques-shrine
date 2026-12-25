@@ -1,12 +1,10 @@
 import * as THREE from 'three';
+import { buildAnatomicalHumanoid, type ArticulatedHumanoid } from '../rendering/HumanoidRigBuilder';
 
 interface Civilian {
   id: number;
   group: THREE.Group;
-  leftArm: THREE.Mesh;
-  rightArm: THREE.Mesh;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  rig: ArticulatedHumanoid;
   position: THREE.Vector3;
   wanderDir: THREE.Vector3;
   wanderTimer: number;
@@ -17,11 +15,11 @@ interface Civilian {
   respawnTimer: number;
 }
 
-const JACKET_COLORS = [0x3b4d6b, 0x7c3f4c, 0x3f5e4d, 0x6b5b47, 0x4b4866, 0x8a7d6d, 0xc9c6be];
+const JACKET_COLORS = [0x2a3548, 0x5c2c38, 0x2d4438, 0x4f4438, 0x353249, 0x61594e, 0xa8a49c];
 
 /**
- * Populates the Endless City with stylized pedestrians who stroll along the wide
- * 52m avenues and visibly panic & sprint away from curses, collapsing towers, and Domains.
+ * Populates the Endless City with sculpted anatomical Tokyo pedestrians who stroll along
+ * the wide 52m avenues and visibly panic & sprint away from curses, collapses, and Domains.
  */
 export class CivilianManager {
   public readonly root = new THREE.Group();
@@ -66,33 +64,25 @@ export class CivilianManager {
   }
 
   private createCivilian(pos: THREE.Vector3): Civilian {
-    const group = new THREE.Group();
     const jacketColor = JACKET_COLORS[this.nextId % JACKET_COLORS.length];
-    const jacketMat = new THREE.MeshStandardMaterial({ color: jacketColor, roughness: 0.78 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e202b, roughness: 0.85 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xe2c1ab, roughness: 0.7 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0x1a181c, roughness: 0.8 });
+    const rig = buildAnatomicalHumanoid({
+      skinColor: 0xe2c1ab,
+      coatColor: jacketColor,
+      pantsColor: 0x1b1d26,
+      bootColor: 0x121318,
+      sashColor: jacketColor,
+      hairColor: 0x17151a,
+      scale: 0.94,
+      headless: this.headless,
+    });
+    const hairCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.145, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.6),
+      rig.materials.hair,
+    );
+    hairCap.position.set(0, 0.21, 0.005);
+    rig.headGroup.add(hairCap);
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.24), jacketMat);
-    torso.position.y = 1.02;
-    torso.castShadow = !this.headless;
-
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), skinMat);
-    head.position.y = 1.48;
-    const hair = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.3), hairMat);
-    hair.position.y = 1.63;
-
-    const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.46, 0.13), jacketMat);
-    leftArm.position.set(-0.29, 0.98, 0);
-    const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.46, 0.13), jacketMat);
-    rightArm.position.set(0.29, 0.98, 0);
-
-    const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.62, 0.16), pantsMat);
-    leftLeg.position.set(-0.11, 0.36, 0);
-    const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.62, 0.16), pantsMat);
-    rightLeg.position.set(0.11, 0.36, 0);
-
-    group.add(torso, head, hair, leftArm, rightArm, leftLeg, rightLeg);
+    const group = rig.root;
     group.position.copy(pos);
     this.root.add(group);
 
@@ -100,10 +90,7 @@ export class CivilianManager {
     return {
       id: this.nextId++,
       group,
-      leftArm,
-      rightArm,
-      leftLeg,
-      rightLeg,
+      rig,
       position: pos.clone(),
       wanderDir: new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)),
       wanderTimer: 2 + Math.random() * 4,
@@ -220,16 +207,22 @@ export class CivilianManager {
       c.group.rotation.y = Math.atan2(c.wanderDir.x, c.wanderDir.z);
 
       const legSwing = Math.sin(c.walkPhase) * (c.panicking ? 0.72 : 0.35);
-      c.leftLeg.rotation.x = legSwing;
-      c.rightLeg.rotation.x = -legSwing;
+      c.rig.leftHip.rotation.x = legSwing;
+      c.rig.rightHip.rotation.x = -legSwing;
+      c.rig.leftKnee.rotation.x = Math.max(0, -legSwing) * 0.75;
+      c.rig.rightKnee.rotation.x = Math.max(0, legSwing) * 0.75;
 
       if (c.panicking) {
         // Raised arms in panic while sprinting!
-        c.leftArm.rotation.x = -2.4 + Math.sin(c.walkPhase * 1.3) * 0.28;
-        c.rightArm.rotation.x = -2.4 - Math.sin(c.walkPhase * 1.3) * 0.28;
+        c.rig.leftShoulder.rotation.x = -2.4 + Math.sin(c.walkPhase * 1.3) * 0.28;
+        c.rig.rightShoulder.rotation.x = -2.4 - Math.sin(c.walkPhase * 1.3) * 0.28;
+        c.rig.leftElbow.rotation.x = -0.65;
+        c.rig.rightElbow.rotation.x = -0.65;
       } else {
-        c.leftArm.rotation.x = -legSwing * 0.6;
-        c.rightArm.rotation.x = legSwing * 0.6;
+        c.rig.leftShoulder.rotation.x = -legSwing * 0.55;
+        c.rig.rightShoulder.rotation.x = legSwing * 0.55;
+        c.rig.leftElbow.rotation.x = -0.25;
+        c.rig.rightElbow.rotation.x = -0.25;
       }
     }
   }

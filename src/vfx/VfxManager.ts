@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CombatTarget, TechniqueVfxHooks } from '../techniques/CursedTechnique';
+import { createCursedPlasmaMaterial } from './CursedShaders';
 import {
   createCursedSwarmSpiritMesh,
   createDivineDogMesh,
@@ -669,20 +670,20 @@ export class VfxManager implements TechniqueVfxHooks {
 
   public spawnFireExplosion(center: THREE.Vector3, radius: number, supercharged: boolean): void {
     const group = new THREE.Group();
-    const pillarMat = new THREE.MeshBasicMaterial({
-      color: supercharged ? 0xfff0c2 : 0xff6a1a,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
+    const pillarMat = createCursedPlasmaMaterial(
+      supercharged ? 0xfff8dc : 0xffdf94,
+      supercharged ? 0xff4500 : 0xff6a1a,
+      supercharged ? 2.4 : 1.9,
+      0.92,
+    );
     const pillar = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.45, radius * 0.65, supercharged ? 24 : 15, 16, 1, true),
+      new THREE.CylinderGeometry(radius * 0.45, radius * 0.65, supercharged ? 24 : 15, 20, 1, true),
       pillarMat,
     );
     pillar.position.y = supercharged ? 12 : 7.5;
-    group.add(pillar);
+    const flashLight = new THREE.PointLight(0xff6a1a, supercharged ? 48 : 28, radius * 4.5, 1.6);
+    flashLight.position.y = 3.2;
+    group.add(pillar, flashLight);
     group.position.set(center.x, 0.05, center.z);
     this.scene.add(group);
     this.transientSlashes.push({ group, life: 0, maxLife: supercharged ? 0.68 : 0.48 });
@@ -1465,7 +1466,7 @@ export class VfxManager implements TechniqueVfxHooks {
       }
     }
 
-    // Update transient Domain slashes
+    // Update transient Domain slashes & GLSL plasma explosions
     for (let i = this.transientSlashes.length - 1; i >= 0; i--) {
       const s = this.transientSlashes[i];
       s.life += dt;
@@ -1473,6 +1474,15 @@ export class VfxManager implements TechniqueVfxHooks {
       const child = s.group.children[0] as THREE.Mesh;
       if (child?.material instanceof THREE.MeshBasicMaterial) {
         child.material.opacity = Math.max(0, 1 - t);
+      } else if (child?.material instanceof THREE.ShaderMaterial) {
+        if (child.material.uniforms['uTime']) child.material.uniforms['uTime'].value += dt;
+        if (child.material.uniforms['uOpacity']) {
+          child.material.uniforms['uOpacity'].value = Math.max(0, (1 - t) * 0.95);
+        }
+      }
+      const lightChild = s.group.children[1];
+      if (lightChild instanceof THREE.PointLight) {
+        lightChild.intensity *= Math.max(0, 1 - dt * 4.5);
       }
       s.group.scale.multiplyScalar(1 + dt * 3);
       if (s.life >= s.maxLife) {

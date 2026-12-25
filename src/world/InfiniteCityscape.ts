@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getAsphaltPbrSet, getGlassTowerPbrSet } from '../rendering/PbrTextureFactory';
 import type { CombatTarget, DamageResult, DamageSource } from '../techniques/CursedTechnique';
 
 export const CITY_CHUNK_SIZE = 52;
@@ -97,6 +98,31 @@ export class CityBuildingProp implements CombatTarget {
     this.intactMesh.castShadow = true;
     this.intactMesh.receiveShadow = true;
     this.intactMesh.visible = !destroyedAlready;
+
+    // Architectural rooftop details (parapet ledge, mechanical penthouse, spire & red aviation beacon)
+    if (height >= 12) {
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0x242936, roughness: 0.78, metalness: 0.22 });
+      const parapet = new THREE.Mesh(new THREE.BoxGeometry(width + 0.35, 0.55, depth + 0.35), roofMat);
+      parapet.position.y = height * 0.5 + 0.22;
+      const penthouse = new THREE.Mesh(new THREE.BoxGeometry(width * 0.45, 1.4, depth * 0.42), roofMat);
+      penthouse.position.set(width * 0.12, height * 0.5 + 0.9, -depth * 0.1);
+      this.intactMesh.add(parapet, penthouse);
+
+      if (height >= 20) {
+        const spire = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.05, 0.14, 4.6, 8),
+          new THREE.MeshStandardMaterial({ color: 0x8b95a8, metalness: 0.85, roughness: 0.25 }),
+        );
+        spire.position.set(-width * 0.18, height * 0.5 + 2.4, depth * 0.12);
+        const beacon = new THREE.Mesh(
+          new THREE.SphereGeometry(0.18, 8, 8),
+          new THREE.MeshStandardMaterial({ color: 0xff2244, emissive: 0xff1133, emissiveIntensity: 3.2 }),
+        );
+        beacon.position.y = 2.35;
+        spire.add(beacon);
+        this.intactMesh.add(spire);
+      }
+    }
 
     // Upper half mesh revealed during diagonal slash-split collapse
     this.upperSplitMesh = new THREE.Mesh(new THREE.BoxGeometry(width, height * 0.54, depth), this.mat);
@@ -386,45 +412,68 @@ export class InfiniteCityscape {
   public onBuildingCrash?: (impactPos: THREE.Vector3, radius: number) => void;
 
   private readonly roadMat: THREE.MeshStandardMaterial;
-  private readonly towerMat: THREE.MeshStandardMaterial;
+  private readonly towerMat: THREE.MeshPhysicalMaterial;
   private readonly concreteMat: THREE.MeshStandardMaterial;
-  private readonly neonMat: THREE.MeshBasicMaterial;
+  private readonly neonMat: THREE.MeshStandardMaterial;
   private readonly poleMat: THREE.MeshStandardMaterial;
-  private readonly lampMat: THREE.MeshBasicMaterial;
+  private readonly lampMat: THREE.MeshStandardMaterial;
 
   constructor(private readonly headless = false) {
+    const asphalt = getAsphaltPbrSet(headless);
     this.roadMat = new THREE.MeshStandardMaterial({
-      map: headless ? null : this.createRoadTexture(),
+      map: asphalt.map,
+      normalMap: asphalt.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: asphalt.roughnessMap,
       color: headless ? 0x14161f : 0xffffff,
-      roughness: 0.52,
-      metalness: 0.2,
+      roughness: 0.72,
+      metalness: 0.18,
+      envMapIntensity: 0.62,
     });
-    const towerTex = headless ? null : this.createTowerTexture();
-    this.towerMat = new THREE.MeshStandardMaterial({
-      map: towerTex,
-      emissiveMap: towerTex,
-      emissive: new THREE.Color(0xffe0b2),
-      emissiveIntensity: 0.55,
+
+    const tower = getGlassTowerPbrSet(headless);
+    this.towerMat = new THREE.MeshPhysicalMaterial({
+      map: tower.map,
+      normalMap: tower.normalMap,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: tower.roughnessMap,
+      emissiveMap: tower.emissiveMap ?? null,
+      emissive: new THREE.Color(0xffe6c2),
+      emissiveIntensity: 0.85,
       color: headless ? 0x262c3d : 0xffffff,
-      roughness: 0.62,
-      metalness: 0.28,
+      roughness: 0.55,
+      metalness: 0.34,
+      clearcoat: 0.8,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 0.95,
     });
     this.concreteMat = new THREE.MeshStandardMaterial({
-      color: 0x525768,
+      color: 0x454b5a,
       roughness: 0.85,
-      metalness: 0.12,
+      metalness: 0.14,
     });
-    this.neonMat = new THREE.MeshBasicMaterial({ color: 0xff2a4b });
-    this.poleMat = new THREE.MeshStandardMaterial({ color: 0x222530, metalness: 0.6, roughness: 0.4 });
-    this.lampMat = new THREE.MeshBasicMaterial({ color: 0xffdca8 });
+    this.neonMat = new THREE.MeshStandardMaterial({
+      color: 0xff2a4b,
+      emissive: 0xff1e42,
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+    });
+    this.poleMat = new THREE.MeshStandardMaterial({ color: 0x222530, metalness: 0.72, roughness: 0.34 });
+    this.lampMat = new THREE.MeshStandardMaterial({
+      color: 0xffe4b8,
+      emissive: 0xffcf88,
+      emissiveIntensity: 1.9,
+      roughness: 0.2,
+    });
 
     this.root.add(this.looseRubbleGroup);
     this.ensureChunksAround(0, 0);
   }
 
   public setWetRoad(wet: boolean): void {
-    this.roadMat.roughness = wet ? 0.22 : 0.52;
-    this.roadMat.metalness = wet ? 0.42 : 0.2;
+    this.roadMat.roughness = wet ? 0.38 : 0.72;
+    this.roadMat.metalness = wet ? 0.36 : 0.18;
+    this.roadMat.envMapIntensity = wet ? 1.05 : 0.62;
   }
 
   private spawnLooseRubbleChunks(origin: THREE.Vector3, radius: number): void {
@@ -534,74 +583,9 @@ export class InfiniteCityscape {
   /** Smoothly adjusts tower window glow, streetlamps, and neon brightness for Day–Night solar cycle (nightFactor: 0 = noon, 1 = midnight). */
   public setDaylightFactor(nightFactor: number): void {
     const nf = Math.max(0, Math.min(1, nightFactor));
-    this.towerMat.emissiveIntensity = 0.06 + nf * 0.78;
-    const lampR = 0.55 + nf * 0.45;
-    const lampG = 0.5 + nf * 0.36;
-    const lampB = 0.45 + nf * 0.21;
-    this.lampMat.color.setRGB(lampR, lampG, lampB);
-    this.neonMat.color.setRGB(0.65 + nf * 0.35, 0.14 + nf * 0.04, 0.24 + nf * 0.06);
-  }
-
-  private createRoadTexture(): THREE.CanvasTexture | null {
-    if (typeof document === 'undefined') return null;
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 512;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#12141c';
-      ctx.fillRect(0, 0, 512, 512);
-      // Sidewalk borders around block edges
-      ctx.fillStyle = '#1e212c';
-      ctx.fillRect(0, 0, 512, 54);
-      ctx.fillRect(0, 458, 512, 54);
-      ctx.fillRect(0, 0, 54, 512);
-      ctx.fillRect(458, 0, 54, 512);
-      // Subtle road lane dashes
-      ctx.fillStyle = 'rgba(235, 228, 212, 0.2)';
-      for (let i = 70; i < 442; i += 44) {
-        ctx.fillRect(253, i, 6, 22);
-        ctx.fillRect(i, 253, 22, 6);
-      }
-      // Wet asphalt grain
-      for (let i = 0; i < 4000; i++) {
-        const v = 14 + Math.floor(Math.random() * 24);
-        ctx.fillStyle = `rgb(${v},${v + 1},${v + 6})`;
-        ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
-      }
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  private createTowerTexture(): THREE.CanvasTexture | null {
-    if (typeof document === 'undefined') return null;
-    const canvas = document.createElement('canvas');
-    canvas.width = 128;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#151824';
-      ctx.fillRect(0, 0, 128, 256);
-      for (let y = 12; y < 244; y += 16) {
-        for (let x = 10; x < 118; x += 14) {
-          const r = Math.random();
-          if (r > 0.55) {
-            ctx.fillStyle =
-              r > 0.9
-                ? 'rgba(255, 42, 75, 0.58)'
-                : r > 0.78
-                  ? 'rgba(110, 200, 255, 0.36)'
-                  : 'rgba(245, 218, 168, 0.32)';
-            ctx.fillRect(x, y, 8, 9);
-          }
-        }
-      }
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+    this.towerMat.emissiveIntensity = 0.08 + nf * 1.15;
+    this.lampMat.emissiveIntensity = 0.4 + nf * 2.4;
+    this.neonMat.emissiveIntensity = 0.9 + nf * 2.4;
   }
 
   public getLoadedChunkCount(): number {

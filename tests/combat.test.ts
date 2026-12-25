@@ -12,6 +12,10 @@ import {
   createDefaultVowModifiers,
 } from '../src/systems/BindingVows';
 import { DomainClashSystem } from '../src/systems/DomainClashSystem';
+import { buildAnatomicalHumanoid } from '../src/rendering/HumanoidRigBuilder';
+import { getAsphaltPbrSet, getGlassTowerPbrSet } from '../src/rendering/PbrTextureFactory';
+import { PostProcessingPipeline } from '../src/rendering/PostProcessingPipeline';
+import { createCursedPlasmaMaterial, createFresnelBarrierMaterial } from '../src/vfx/CursedShaders';
 import {
   TechniqueRegistry,
   type CombatTarget,
@@ -563,4 +567,52 @@ describe('Phase 5: Domain Clashes, 4 Special-Grade Bosses, 52m City & Weaponized
     expect(haptics.toggle()).toBe(true);
   });
 });
+
+describe('Phase 6: Live-Action Photorealism — Anatomical Rigs, PBR Textures, Post-Processing & GLSL Shaders', () => {
+  it('builds articulated anatomical humanoids with zero BoxGeometry limbs', () => {
+    const rig = buildAnatomicalHumanoid({
+      skinColor: 0xdfb8a0,
+      coatColor: 0x0f1420,
+      pantsColor: 0x161c2d,
+      bootColor: 0x101116,
+      sashColor: 0x38bdf8,
+      hairColor: 0xf4f7ff,
+      headless: true,
+    });
+    let boxCount = 0;
+    let meshCount = 0;
+    rig.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        meshCount++;
+        if (obj.geometry instanceof THREE.BoxGeometry) boxCount++;
+      }
+    });
+    expect(meshCount).toBeGreaterThanOrEqual(12);
+    expect(boxCount).toBe(0);
+    expect(rig.leftElbow).toBeDefined();
+    expect(rig.rightKnee).toBeDefined();
+  });
+
+  it('cycles PostProcessingPipeline quality presets cleanly and creates valid GLSL ShaderMaterials', () => {
+    const scene = new THREE.Scene();
+    const cam = new THREE.PerspectiveCamera();
+    const post = new PostProcessingPipeline(null, scene, cam, 1280, 720, false);
+    expect(post.quality).toBe('cinematic');
+    expect(post.cycleQuality(1280, 720)).toBe('balanced');
+    expect(post.cycleQuality(1280, 720)).toBe('performance');
+    expect(post.cycleQuality(1280, 720)).toBe('cinematic');
+
+    const plasma = createCursedPlasmaMaterial(0xfff4c2, 0xff4500);
+    const barrier = createFresnelBarrierMaterial(0x38bdf8);
+    expect(plasma).toBeInstanceOf(THREE.ShaderMaterial);
+    expect(barrier).toBeInstanceOf(THREE.ShaderMaterial);
+    expect(plasma.uniforms['uTime'].value).toBe(0);
+    expect(barrier.uniforms['uOpacity'].value).toBeGreaterThan(0);
+
+    // Headless PBR texture factory safely returns null textures without throwing
+    expect(getAsphaltPbrSet(true).map).toBeNull();
+    expect(getGlassTowerPbrSet(true).normalMap).toBeNull();
+  });
+});
+
 

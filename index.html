@@ -113,22 +113,16 @@
           <button id="btn-clear-curses" type="button" class="sandbox-btn">Clear</button>
         </div>
 
-        <!-- Top-Right: Utility Buttons -->
+        <!-- Top-Right: Single Compact Settings Button (zero FOV clutter) -->
         <div id="utility-bar">
-          <button id="btn-toggle-cam" type="button" class="util-btn" title="Switch First / Third Person (V)">
-            3P
-          </button>
-          <button id="btn-fullscreen" type="button" class="util-btn" aria-pressed="false" title="Toggle Full Screen">
-            ⛶ Full
-          </button>
-          <button id="btn-toggle-touch" type="button" class="util-btn" aria-pressed="false">
-            Touch: OFF
-          </button>
-          <button id="btn-toggle-sound" type="button" class="util-btn" aria-pressed="true">
-            Sound: ON
-          </button>
-          <button id="btn-open-menu" type="button" class="util-btn">
-            Menu
+          <button
+            id="btn-open-settings"
+            type="button"
+            class="settings-gear-btn"
+            aria-label="Open Settings &amp; Menu"
+            title="Settings &amp; Menu"
+          >
+            ⚙
           </button>
         </div>
 
@@ -154,7 +148,7 @@
         </div>
 
         <div id="pointer-hint" class="hidden">
-          Click arena to aim · V for 1P/3P · ESC for Menu
+          Click arena to aim · Q Simple Domain · SPACE Gojo Flight · V 1P/3P · ESC Menu
         </div>
 
         <!-- Bottom-Center: Desktop Ability Strip -->
@@ -177,10 +171,15 @@
             <span id="slot-fire-pct" class="slot-sub mono">0%</span>
           </div>
           <div id="slot-world" class="ability-slot">
-            <span class="slot-key mono">X</span>
+            <span class="slot-key mono">HOLD X</span>
             <span class="slot-kanji">断</span>
             <span class="slot-label">World Cut</span>
             <span id="slot-world-pct" class="slot-sub mono">0%</span>
+          </div>
+          <div id="slot-sd" class="ability-slot">
+            <span class="slot-key mono">Q</span>
+            <span class="slot-kanji">簡易</span>
+            <span class="slot-label">Simple</span>
           </div>
           <div id="slot-dash" class="ability-slot">
             <span class="slot-key mono">SHIFT</span>
@@ -197,6 +196,12 @@
         <!-- Mobile Multi-Touch 2-Ring Control Layer -->
         <div id="touch-layer" class="hidden" aria-label="Mobile Touch Controls">
           <div id="look-zone" aria-hidden="true"></div>
+
+          <!-- Compact Aux Pills above Joystick: Simple Domain & Gojo Flight -->
+          <div id="touch-aux-pills" aria-label="Auxiliary Technique Controls">
+            <button id="btn-touch-sd" type="button" class="touch-aux-pill">簡易 SD</button>
+            <button id="btn-touch-fly" type="button" class="touch-aux-pill hidden">浮 FLY</button>
+          </div>
 
           <!-- Bottom-Left: Virtual Analog Joystick -->
           <div id="joystick-zone" role="application" aria-label="Movement Joystick">
@@ -295,6 +300,69 @@
             </button>
           </div>
         </div>
+      </div>
+
+      <!-- Collapsible Settings & Menu Drawer (Zero FOV Clutter) -->
+      <div id="settings-drawer" class="hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div id="settings-backdrop" class="settings-backdrop"></div>
+        <aside class="settings-panel">
+          <div class="settings-header">
+            <div>
+              <div class="settings-jp">設定 ・ MENU</div>
+              <h2 id="settings-title">SETTINGS</h2>
+            </div>
+            <button id="btn-close-settings" type="button" class="settings-close-btn" aria-label="Close Settings">
+              ✕
+            </button>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-title">DISPLAY &amp; CONTROLS</div>
+            <div class="settings-row">
+              <span>Camera View</span>
+              <button id="btn-toggle-cam" type="button" class="setting-pill" aria-pressed="false">3P</button>
+            </div>
+            <div class="settings-row">
+              <span>Full Screen</span>
+              <button id="btn-fullscreen" type="button" class="setting-pill" aria-pressed="false">⛶ Enter</button>
+            </div>
+            <div class="settings-row">
+              <span>Touch Controls</span>
+              <button id="btn-toggle-touch" type="button" class="setting-pill" aria-pressed="false">OFF</button>
+            </div>
+            <div class="settings-row">
+              <span>Sound FX</span>
+              <button id="btn-toggle-sound" type="button" class="setting-pill active" aria-pressed="true">ON</button>
+            </div>
+            <div class="settings-row">
+              <span>Soft Aim-Assist</span>
+              <button id="btn-aim-assist" type="button" class="setting-pill active">SUBTLE</button>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-title">CITY DAY–NIGHT SKY</div>
+            <div class="settings-row">
+              <span>Solar Cycle</span>
+              <button id="btn-solar-speed" type="button" class="setting-pill active">NORMAL</button>
+            </div>
+            <div class="time-preset-grid">
+              <button type="button" class="time-preset-btn" data-time="dawn">Dawn</button>
+              <button type="button" class="time-preset-btn" data-time="day">Day</button>
+              <button type="button" class="time-preset-btn" data-time="sunset">Sunset</button>
+              <button type="button" class="time-preset-btn" data-time="night">Night</button>
+            </div>
+          </div>
+
+          <div class="settings-actions">
+            <button id="btn-settings-resume" type="button" class="settings-primary-btn">
+              Resume Combat
+            </button>
+            <button id="btn-open-menu" type="button" class="settings-secondary-btn">
+              Sorcerer &amp; Arena Menu
+            </button>
+          </div>
+        </aside>
       </div>
 
       <!-- Binding Vow Wave Draft Overlay -->

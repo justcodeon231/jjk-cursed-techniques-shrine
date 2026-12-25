@@ -515,4 +515,85 @@ export class SoundEngine {
       src.stop(now + 0.28);
     }
   }
+
+  public playThermobaricDetonation(): void {
+    const ctx = this.canPlay();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Stage 1: Vacuum oxygen inhale sweep (0.00 -> 0.34s)
+    if (this.noiseBuffer) {
+      const inhale = ctx.createBufferSource();
+      inhale.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(180, now);
+      filter.frequency.exponentialRampToValueAtTime(1400, now + 0.32);
+      filter.Q.value = 1.8;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.01, now);
+      gain.gain.linearRampToValueAtTime(0.32, now + 0.3);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      inhale.connect(filter).connect(gain).connect(ctx.destination);
+      inhale.start(now);
+      inhale.stop(now + 0.36);
+    }
+
+    // Stage 2: Colossal Thermobaric Sub-Bass Boom + Roar (0.34s+)
+    const boomAt = now + 0.34;
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(135, boomAt);
+    sub.frequency.exponentialRampToValueAtTime(22, boomAt + 1.45);
+    subGain.gain.setValueAtTime(0.65, boomAt);
+    subGain.gain.exponentialRampToValueAtTime(0.001, boomAt + 1.55);
+    sub.connect(subGain).connect(ctx.destination);
+    sub.start(boomAt);
+    sub.stop(boomAt + 1.6);
+
+    if (this.noiseBuffer) {
+      const roar = ctx.createBufferSource();
+      roar.buffer = this.noiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2400, boomAt);
+      lp.frequency.exponentialRampToValueAtTime(160, boomAt + 1.6);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.55, boomAt);
+      gain.gain.exponentialRampToValueAtTime(0.001, boomAt + 1.65);
+      roar.connect(lp).connect(gain).connect(ctx.destination);
+      roar.start(boomAt);
+      roar.stop(boomAt + 1.7);
+    }
+  }
+
+  public playSimpleDomainCounter(): void {
+    const ctx = this.canPlay();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Crisp metallic katana/Limitless draw-slash chime
+    const chime = ctx.createOscillator();
+    const gain = ctx.createGain();
+    chime.type = 'triangle';
+    chime.frequency.setValueAtTime(1760, now);
+    chime.frequency.exponentialRampToValueAtTime(880, now + 0.16);
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    chime.connect(gain).connect(ctx.destination);
+    chime.start(now);
+    chime.stop(now + 0.2);
+
+    const hi = ctx.createOscillator();
+    const hiGain = ctx.createGain();
+    hi.type = 'sine';
+    hi.frequency.setValueAtTime(3520, now);
+    hi.frequency.exponentialRampToValueAtTime(2100, now + 0.11);
+    hiGain.gain.setValueAtTime(0.14, now);
+    hiGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    hi.connect(hiGain).connect(ctx.destination);
+    hi.start(now);
+    hi.stop(now + 0.14);
+  }
 }

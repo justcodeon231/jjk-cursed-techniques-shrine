@@ -3,6 +3,7 @@ import type { TouchControls } from './TouchControls';
 export interface InputSnapshot {
   moveX: number;
   moveZ: number;
+  ascendInput: number;
   lookDeltaX: number;
   lookDeltaY: number;
   primaryHeld: boolean;
@@ -11,6 +12,8 @@ export interface InputSnapshot {
   worldHeld: boolean;
   dashPressed: boolean;
   domainPressed: boolean;
+  flightTogglePressed: boolean;
+  simpleDomainPressed: boolean;
   pointerLocked: boolean;
 }
 
@@ -33,6 +36,8 @@ export class InputManager {
   private dragLastY = 0;
   private dashQueued = false;
   private domainQueued = false;
+  private flightToggleQueued = false;
+  private simpleDomainQueued = false;
   private pointerLocked = false;
 
   constructor(
@@ -52,6 +57,8 @@ export class InputManager {
     this.draggingLook = false;
     this.dashQueued = false;
     this.domainQueued = false;
+    this.flightToggleQueued = false;
+    this.simpleDomainQueued = false;
     this.touch.resetStates();
   }
 
@@ -92,10 +99,14 @@ export class InputManager {
       }
 
       if (!this.keys.has(code)) {
-        if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'Space') {
+        if (code === 'ShiftLeft' || code === 'ShiftRight') {
           this.dashQueued = true;
         }
-        if (code === 'KeyR' || code === 'KeyQ') this.domainQueued = true;
+        if (code === 'Space') {
+          this.flightToggleQueued = true;
+        }
+        if (code === 'KeyQ') this.simpleDomainQueued = true;
+        if (code === 'KeyR') this.domainQueued = true;
         if (code === 'KeyV') this.callbacks.onCameraToggle?.();
         if (code === 'Digit1') this.callbacks.onSandboxHotkey?.('1');
         if (code === 'Digit2') this.callbacks.onSandboxHotkey?.('2');
@@ -163,10 +174,13 @@ export class InputManager {
 
     let kbX = 0;
     let kbZ = 0;
+    let ascendInput = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) kbX -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kbX += 1;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) kbZ -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) kbZ += 1;
+    if (this.keys.has('Space')) ascendInput += 1;
+    if (this.keys.has('ControlLeft') || this.keys.has('ControlRight')) ascendInput -= 1;
 
     if (kbX !== 0 && kbZ !== 0) {
       const inv = 1 / Math.SQRT2;
@@ -177,6 +191,7 @@ export class InputManager {
     const snap: InputSnapshot = {
       moveX: Math.max(-1, Math.min(1, kbX + touchSnap.moveX)),
       moveZ: Math.max(-1, Math.min(1, kbZ + touchSnap.moveZ)),
+      ascendInput,
       lookDeltaX: this.mouseLookX + touchSnap.lookDeltaX,
       lookDeltaY: this.mouseLookY + touchSnap.lookDeltaY,
       primaryHeld: this.mousePrimary || touchSnap.primaryHeld,
@@ -185,6 +200,8 @@ export class InputManager {
       worldHeld: this.keys.has('KeyX') || touchSnap.worldHeld,
       dashPressed: this.dashQueued || touchSnap.dashPressed,
       domainPressed: this.domainQueued || touchSnap.domainPressed,
+      flightTogglePressed: this.flightToggleQueued || touchSnap.flightTogglePressed,
+      simpleDomainPressed: this.simpleDomainQueued || touchSnap.simpleDomainPressed,
       pointerLocked: this.pointerLocked,
     };
 
@@ -192,6 +209,8 @@ export class InputManager {
     this.mouseLookY = 0;
     this.dashQueued = false;
     this.domainQueued = false;
+    this.flightToggleQueued = false;
+    this.simpleDomainQueued = false;
     return snap;
   }
 }

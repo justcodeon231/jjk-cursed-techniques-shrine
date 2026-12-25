@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { Enemy } from '../src/entities/Enemy';
+import { Player } from '../src/entities/Player';
 import { BindingVowSystem, createDefaultVowModifiers } from '../src/systems/BindingVows';
 import {
   TechniqueRegistry,
@@ -18,7 +19,8 @@ import {
   ShrineTechnique,
   computeAdaptiveCleaveDamage,
 } from '../src/techniques/ShrineTechnique';
-import { CITY_CHUNK_SIZE, InfiniteCityscape } from '../src/world/InfiniteCityscape';
+import { sampleCitySolarState } from '../src/world/ArenaBiome';
+import { CITY_CHUNK_SIZE, CityBuildingProp, InfiniteCityscape } from '../src/world/InfiniteCityscape';
 
 function createMockTarget(opts: {
   id: string;
@@ -329,5 +331,126 @@ describe('Modulo Yuji, Gojo, Megumi & Geto signature mechanics', () => {
     expect(computeAdaptiveCleaveDamage(280, 0.72, 1)).toBeGreaterThanOrEqual(280);
     const vows = new BindingVowSystem();
     expect(vows.rollChoices(3)).toHaveLength(3);
+  });
+});
+
+describe('Phase 4: Manual Release, Rubble Collapse, Solar Cycle, Thermobaric Shrine, Gojo Flight & Simple Domain', () => {
+  it('never auto-fires overcharged attacks even when held past 100% or 0 CE', () => {
+    const target = createMockTarget({ id: 'hold1', name: 'Target', x: 0, z: -6, maxHp: 1000, armor: 0 });
+    const shrine = new ShrineTechnique();
+    const mock = createMockContext([target], 5);
+    shrine.setMaxPower();
+    shrine.onFireArrowStart(mock.ctx);
+    // Hold for 4.0 seconds (well past 100% overcharge & CE depletion)
+    for (let i = 0; i < 80; i++) shrine.update(0.05, mock.ctx);
+    expect(shrine.getActiveFireArrowCount()).toBe(0);
+    expect(shrine.getHudState().fireArrowCharging).toBe(true);
+    // Only launches on explicit release
+    shrine.onFireArrowEnd(mock.ctx);
+    expect(shrine.getActiveFireArrowCount()).toBe(1);
+
+    // Same for Gojo Hollow Purple
+    const gojo = new GojoTechnique();
+    const gMock = createMockContext([target], 5);
+    gojo.setMaxPower();
+    gojo.onWorldSlashStart(gMock.ctx);
+    for (let i = 0; i < 80; i++) gojo.update(0.05, gMock.ctx);
+    expect(gojo.getHudState().worldSlashChanting).toBe(true);
+    expect(target.hp).toBe(1000);
+    gojo.onWorldSlashEnd(gMock.ctx);
+    for (let i = 0; i < 12; i++) gojo.update(0.05, gMock.ctx);
+    expect(target.hp).toBeLessThan(600);
+  });
+
+  it('collapses destroyed CityBuildingProp smoothly into persistent floor rubble', () => {
+    const city = new InfiniteCityscape(true);
+    const props = city.getActiveProps();
+    const bldg = props[0] as CityBuildingProp;
+    const res = bldg.takeDamage(500, 'cleave');
+    expect(res.killed).toBe(true);
+    expect(bldg.isAlive).toBe(false);
+    expect(bldg.isCollapsing).toBe(true);
+    for (let i = 0; i < 20; i++) bldg.update(0.05);
+    expect(bldg.isCollapsing).toBe(false);
+    expect(city.getDestroyedCount()).toBe(1);
+    city.dispose();
+  });
+
+  it('transitions Endless City sky and lighting cleanly across Dawn, Day, Sunset, and Night', () => {
+    const dawn = sampleCitySolarState(0.255);
+    const day = sampleCitySolarState(0.5);
+    const sunset = sampleCitySolarState(0.755);
+    const night = sampleCitySolarState(0.02);
+
+    expect(dawn.label).toBe('DAWN');
+    expect(day.label).toBe('DAY');
+    expect(sunset.label).toBe('SUNSET');
+    expect(night.label).toBe('NIGHT');
+    expect(day.nightFactor).toBeLessThan(0.15);
+    expect(night.nightFactor).toBeGreaterThan(0.85);
+    expect(day.dirIntensity).toBeGreaterThan(night.dirIntensity);
+  });
+
+  it('accumulates pulverized dust in Malevolent Shrine and triggers Thermobaric detonation via Fire Arrow', () => {
+    const pillar = createMockTarget({ id: 'bldg_in', name: 'Tower', x: 0, z: -8, maxHp: 200, armor: 0.2, isPillar: true });
+    const enemy = createMockTarget({ id: 'cursed_in', name: 'Curse', x: 3, z: -10, maxHp: 900, armor: 0 });
+    const shrine = new ShrineTechnique();
+    const mock = createMockContext([pillar, enemy], 0);
+    let thermobaricCalled = 0;
+    mock.ctx.vfx.spawnThermobaricDetonation = () => {
+      thermobaricCalled++;
+    };
+
+    shrine.setDomainMeter(100);
+    expect(shrine.onDomainActivate(mock.ctx)).toBe(true);
+    // Run Shrine for 2.5s so dust saturates and Furnace primes
+    for (let i = 0; i < 50; i++) shrine.update(0.05, mock.ctx);
+    expect(shrine.domainDustLevel).toBeGreaterThanOrEqual(40);
+    expect(shrine.getHudState().thermobaricReady).toBe(true);
+
+    // Fire Furnace inside Malevolent Shrine -> Thermobaric detonation shatters buildings and resets dust!
+    shrine.onFireArrowStart(mock.ctx);
+    shrine.onFireArrowEnd(mock.ctx);
+    for (let i = 0; i < 12; i++) shrine.update(0.04, mock.ctx);
+    expect(thermobaricCalled).toBe(1);
+    expect(pillar.isAlive).toBe(false);
+    expect(shrine.domainDustLevel).toBeLessThan(15);
+  });
+
+  it('supports Gojo Limitless Flight and Auto-Countering Simple Domain with 65% damage mitigation', () => {
+    const scene = new THREE.Scene();
+    const player = new Player(scene);
+    player.setSorcererAppearance('sukuna');
+    expect(player.toggleFlight()).toBe(false);
+
+    player.setSorcererAppearance('gojo');
+    expect(player.toggleFlight()).toBe(true);
+    expect(player.isFlying).toBe(true);
+    expect(player.position.y).toBeGreaterThan(2.0);
+    player.update(0.5, 0, -1, 0, 34, false, 1, 1, true, -0.6, 1);
+    expect(player.position.y).toBeGreaterThan(6.0);
+
+    // Simple Domain activates, mitigates damage by 65%, and auto-counters intruding enemies
+    expect(player.activateSimpleDomain()).toBe(true);
+    expect(player.simpleDomainActive).toBe(true);
+    const hpBefore = player.hp;
+    player.takeDamage(20);
+    expect(hpBefore - player.hp).toBe(7); // 20 * 0.35 = 7
+
+    const intruder = createMockTarget({
+      id: 'intruder',
+      name: 'Curse',
+      x: player.position.x,
+      z: player.position.z - 3.5,
+      maxHp: 200,
+      armor: 0,
+    });
+    let counterHits = 0;
+    player.updateSimpleDomainAutoCounter(0.05, [intruder], (t, dmg) => {
+      counterHits++;
+      t.takeDamage(dmg, 'cleave');
+    });
+    expect(counterHits).toBe(1);
+    expect(intruder.hp).toBe(120); // Gojo auto-counter deals 80 dmg
   });
 });

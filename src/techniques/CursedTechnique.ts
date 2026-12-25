@@ -95,6 +95,10 @@ export interface TechniqueHudState {
   domainTimeRemaining: number;
   /** Remaining seconds of post-Domain CT Burnout lockout (prevents Domain spam) */
   domainBurnoutRemaining: number;
+  /** 0..100 pulverized explosive dust saturation inside Malevolent Shrine */
+  domainDustLevel?: number;
+  /** True when Sukuna's Fire Arrow will trigger the full Thermobaric Shrine detonation */
+  thermobaricReady?: boolean;
   dismantleCooldownRatio: number;
 }
 
@@ -128,6 +132,19 @@ export interface TechniqueVfxHooks {
   ): void;
   spawnShockwaveRing(center: THREE.Vector3, maxRadius: number, colorHex: number): void;
   spawnFireExplosion(center: THREE.Vector3, radius: number, supercharged: boolean): void;
+  updateDomainDustCloud?(active: boolean, center: THREE.Vector3, radius: number, intensity: number): void;
+  spawnThermobaricDetonation?(center: THREE.Vector3, radius: number): void;
+  spawnDivineDogLunge?(origin: THREE.Vector3, direction: THREE.Vector3, distance: number): void;
+  spawnMaxElephantManifest?(origin: THREE.Vector3, direction: THREE.Vector3, scale: number): void;
+  spawnNueSwoop?(strikePos: THREE.Vector3, scale: number): void;
+  spawnMahoragaRig?(
+    origin: THREE.Vector3,
+  ): { update(pos: THREE.Vector3, facingYaw: number, dt: number, swinging: boolean): void; remove(): void };
+  spawnCursedSwarmSpirit?(
+    origin: THREE.Vector3,
+  ): { id: number; update(pos: THREE.Vector3, dir?: THREE.Vector3): void; remove(): void };
+  spawnRainbowDragonSweep?(origin: THREE.Vector3, direction: THREE.Vector3, length: number, scale: number): void;
+  spawnUzumakiVortex?(origin: THREE.Vector3, direction: THREE.Vector3, radius: number, length: number): void;
   updateWorldSlashTelegraph(
     active: boolean,
     origin: THREE.Vector3,
@@ -174,6 +191,7 @@ export interface TechniqueAudioHooks {
   playCleaveDetonate(intensity: number): void;
   playFireCharge(): void;
   playFireExplosion(supercharged: boolean): void;
+  playThermobaricDetonation?(): void;
   playChantBeat(stage: number): void;
   playWorldSlash(): void;
   playBlackFlash(): void;

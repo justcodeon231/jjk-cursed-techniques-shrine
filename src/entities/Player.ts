@@ -51,6 +51,14 @@ export class Player {
   private recoil = 0;
   private currentSorcerer: SorcererId = 'sukuna';
 
+  public isFlying = false;
+  private hoverTime = 0;
+  public simpleDomainActive = false;
+  public simpleDomainRemaining = 0;
+  public simpleDomainCooldown = 0;
+  public readonly simpleDomainRadius = 6.2;
+  private readonly simpleDomainCounterCds = new Map<string, number>();
+
   private readonly torso: THREE.Group;
   private readonly leftArm: THREE.Group;
   private readonly rightArm: THREE.Group;
@@ -63,6 +71,7 @@ export class Player {
   private readonly blindfoldMesh: THREE.Mesh;
   private readonly hoodMesh: THREE.Mesh;
   private readonly infinitySphere: THREE.Mesh;
+  private readonly flightHalo: THREE.Mesh;
   private readonly afterimages: Afterimage[] = [];
   private readonly afterimageGeo = new THREE.CapsuleGeometry(0.32, 1.15, 4, 8);
 
@@ -158,12 +167,33 @@ export class Player {
     this.infinitySphere.position.y = 1.15;
     this.infinitySphere.visible = false;
 
-    this.group.add(this.leftLeg, this.rightLeg, this.torso, this.infinitySphere);
+    // Gojo Limitless Flight levitation wind ring beneath feet
+    this.flightHalo = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.92, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.flightHalo.rotation.x = -Math.PI / 2;
+    this.flightHalo.position.y = 0.08;
+    this.flightHalo.visible = false;
+
+    this.group.add(this.leftLeg, this.rightLeg, this.torso, this.infinitySphere, this.flightHalo);
     this.scene.add(this.group);
   }
 
   public setSorcererAppearance(id: SorcererId): void {
     this.currentSorcerer = id;
+    if (id !== 'gojo' && this.isFlying) {
+      this.isFlying = false;
+      this.position.y = 0;
+      this.flightHalo.visible = false;
+    }
     const p = SORCERER_PALETTES[id];
     this.coatMat.color.setHex(p.coat);
     this.innerMat.color.setHex(p.inner);
@@ -171,6 +201,55 @@ export class Player {
     this.hairMat.color.setHex(p.hair);
     this.blindfoldMesh.visible = Boolean(p.blindfold);
     this.hoodMesh.visible = Boolean(p.hood);
+  }
+
+  public canFly(): boolean {
+    return this.currentSorcerer === 'gojo';
+  }
+
+  public toggleFlight(): boolean {
+    if (!this.canFly()) return false;
+    this.isFlying = !this.isFlying;
+    if (this.isFlying && this.position.y < 2.2) {
+      this.position.y = 2.6;
+    }
+    return this.isFlying;
+  }
+
+  public activateSimpleDomain(): boolean {
+    if (this.simpleDomainActive || this.simpleDomainCooldown > 0) return false;
+    if (!this.consumeCe(20)) return false;
+    this.simpleDomainActive = true;
+    this.simpleDomainRemaining = 7.0;
+    this.simpleDomainCooldown = 15.0;
+    this.simpleDomainCounterCds.clear();
+    return true;
+  }
+
+  public updateSimpleDomainAutoCounter(
+    dt: number,
+    targets: import('../techniques/CursedTechnique').CombatTarget[],
+    onCounter: (target: import('../techniques/CursedTechnique').CombatTarget, damage: number) => void,
+  ): void {
+    for (const [id, cd] of this.simpleDomainCounterCds.entries()) {
+      const next = cd - dt;
+      if (next <= 0) this.simpleDomainCounterCds.delete(id);
+      else this.simpleDomainCounterCds.set(id, next);
+    }
+    if (!this.simpleDomainActive) return;
+
+    const counterDmg = this.currentSorcerer === 'gojo' ? 80 : 60;
+    for (const t of targets) {
+      if (!t.isAlive || t.isPillar) continue;
+      if (this.simpleDomainCounterCds.has(t.id)) continue;
+      const dx = t.position.x - this.position.x;
+      const dz = t.position.z - this.position.z;
+      const dist = Math.max(0, Math.hypot(dx, dz) - t.radius);
+      if (dist <= this.simpleDomainRadius) {
+        this.simpleDomainCounterCds.set(t.id, 0.42);
+        onCounter(t, counterDmg);
+      }
+    }
   }
 
   public setBodyVisible(visible: boolean): void {
@@ -274,7 +353,8 @@ export class Player {
 
   public takeDamage(amount: number): boolean {
     if (this.invulnTimer > 0 || this.hp <= 0) return false;
-    this.hp = Math.max(0, this.hp - amount);
+    const effective = this.simpleDomainActive ? Math.max(1, Math.round(amount * 0.35)) : amount;
+    this.hp = Math.max(0, this.hp - effective);
     this.invulnTimer = 0.28;
     this.recoil = Math.min(0.55, this.recoil + 0.32);
     return true;
@@ -294,10 +374,21 @@ export class Player {
     ceRegenMult = 1,
     speedMult = 1,
     isInfiniteArena = false,
+    camPitch = 0,
+    ascendInput = 0,
   ): void {
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+    this.simpleDomainCooldown = Math.max(0, this.simpleDomainCooldown - dt);
+    if (this.simpleDomainActive) {
+      this.simpleDomainRemaining -= dt;
+      if (this.simpleDomainRemaining <= 0) {
+        this.simpleDomainActive = false;
+        this.simpleDomainRemaining = 0;
+      }
+    }
+
     this.infinitySphere.visible = this.shieldTimer > 0;
     if (this.infinitySphere.visible) {
       this.infinitySphere.rotation.y += dt * 1.4;
@@ -324,7 +415,7 @@ export class Player {
       this.position.z += this.dashDir.z * 24 * speedMult * dt;
       if (Math.random() < 0.5) this.spawnAfterimage();
     } else {
-      const speed = (isCleaveHolding ? 2.6 : 9.0) * speedMult;
+      const speed = (this.isFlying ? 12.8 : isCleaveHolding ? 2.6 : 9.0) * speedMult;
       if (moveMag > 0.02) {
         const nx = worldMoveX / Math.max(1, moveMag);
         const nz = worldMoveZ / Math.max(1, moveMag);
@@ -333,6 +424,28 @@ export class Player {
         this.walkPhase += dt * (isCleaveHolding ? 4 : 12);
       } else {
         this.walkPhase = 0;
+      }
+    }
+
+    // Gojo Limitless Flight (3D look-vector flight + gentle levitation hover)
+    if (this.isFlying && this.canFly()) {
+      this.hoverTime += dt;
+      const lookVert = -moveInputZ * -Math.sin(camPitch) * 11.5 * speedMult;
+      const keyVert = ascendInput * 10.5;
+      this.position.y += (lookVert + keyVert) * dt;
+      if (this.position.y > 34) this.position.y = 34;
+      if (this.position.y <= 0.04 && (ascendInput < 0 || lookVert < -1.2)) {
+        this.position.y = 0;
+        this.isFlying = false;
+      } else if (this.position.y < 0.65) {
+        this.position.y = 0.65;
+      }
+      this.flightHalo.visible = this.isFlying;
+      this.flightHalo.rotation.z += dt * 2.2;
+    } else {
+      this.flightHalo.visible = false;
+      if (this.position.y > 0) {
+        this.position.y = Math.max(0, this.position.y - 18 * dt);
       }
     }
 
@@ -351,15 +464,19 @@ export class Player {
     }
 
     // Expressive movement lean, banking, torso twist, and heavy recoil
-    const targetPitch = (this.dashTimer > 0 ? -0.34 : moveInputZ * 0.16) + this.recoil;
-    const targetRoll = -moveInputX * (this.dashTimer > 0 ? 0.24 : 0.14);
+    const targetPitch = (this.dashTimer > 0 ? -0.34 : this.isFlying ? moveInputZ * 0.28 : moveInputZ * 0.16) + this.recoil;
+    const targetRoll = -moveInputX * (this.dashTimer > 0 ? 0.24 : this.isFlying ? 0.22 : 0.14);
     const damp = 1 - Math.exp(-12 * dt);
     this.leanPitch = THREE.MathUtils.lerp(this.leanPitch, targetPitch, damp);
     this.leanRoll = THREE.MathUtils.lerp(this.leanRoll, targetRoll, damp);
     this.torsoTwist = THREE.MathUtils.lerp(this.torsoTwist, 0, damp);
     this.recoil = Math.max(0, this.recoil - dt * 2.2);
 
-    const bounceY = moveMag > 0.05 ? Math.abs(Math.sin(this.walkPhase)) * 0.09 : 0;
+    const bounceY = this.isFlying
+      ? Math.sin(this.hoverTime * 2.8) * 0.14
+      : moveMag > 0.05
+        ? Math.abs(Math.sin(this.walkPhase)) * 0.09
+        : 0;
     this.group.position.set(this.position.x, this.position.y + bounceY, this.position.z);
     this.group.rotation.y = this.facingYaw;
 
@@ -367,9 +484,9 @@ export class Player {
     this.torso.rotation.z = this.leanRoll;
     this.torso.rotation.y = this.torsoTwist;
 
-    const swing = Math.sin(this.walkPhase) * 0.62 * Math.min(1, moveMag);
-    this.leftLeg.rotation.x = swing;
-    this.rightLeg.rotation.x = -swing;
+    const swing = this.isFlying ? 0.18 : Math.sin(this.walkPhase) * 0.62 * Math.min(1, moveMag);
+    this.leftLeg.rotation.x = this.isFlying ? 0.22 : swing;
+    this.rightLeg.rotation.x = this.isFlying ? -0.14 : -swing;
 
     if (this.poseTimer > 0) {
       this.poseTimer -= dt;
@@ -442,7 +559,14 @@ export class Player {
     this.dashTimer = 0;
     this.invulnTimer = 0;
     this.shieldTimer = 0;
+    this.isFlying = false;
+    this.hoverTime = 0;
+    this.simpleDomainActive = false;
+    this.simpleDomainRemaining = 0;
+    this.simpleDomainCooldown = 0;
+    this.simpleDomainCounterCds.clear();
     this.infinitySphere.visible = false;
+    this.flightHalo.visible = false;
     this.leanPitch = 0;
     this.leanRoll = 0;
     this.torsoTwist = 0;

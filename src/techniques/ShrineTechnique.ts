@@ -33,6 +33,7 @@ interface ActiveFireArrow {
   damage: number;
   blastRadius: number;
   supercharged: boolean;
+  thermobaric: boolean;
   visual: { id: number; update(pos: THREE.Vector3, dir: THREE.Vector3): void; remove(): void };
 }
 
@@ -173,6 +174,7 @@ export class ShrineTechnique implements CursedTechnique {
   private domainRemaining = 0;
   private domainTotalDuration = DOMAIN_DURATION;
   public domainBurnoutRemaining = 0;
+  public domainDustLevel = 0; // 0..100 pulverized explosive dust inside Malevolent Shrine
   private domainTickTimer = 0;
   private domainVisualTimer = 0;
   private readonly domainCenter = new THREE.Vector3();
@@ -405,23 +407,17 @@ export class ShrineTechnique implements CursedTechnique {
       ctx.vfx.updateCleaveGrid(false, null, 0, ctx.castOrigin, false);
     }
 
-    // Hold-to-Overcharge Fire Arrow: longer hold = more CE drained + bigger/deadlier blast!
+    // Hold-to-Overcharge Fire Arrow (manual release only — never auto-fires!)
     if (this.fireCharging) {
       ctx.setPlayerPose('fire_charge');
       const ceCost = FIRE_OVERCHARGE_CE_PER_SEC * dt;
-      if (ctx.infiniteCe || ctx.consumeCe(ceCost)) {
+      if (this.fireOvercharge < 1 && (ctx.infiniteCe || ctx.consumeCe(ceCost))) {
         this.fireOvercharge = Math.min(1, this.fireOvercharge + dt / 1.55);
-        ctx.addTrauma(0.05 * dt + this.fireOvercharge * 0.08 * dt);
-      } else {
-        // Out of CE -> launch immediately at achieved overcharge!
-        this.launchFireArrow(ctx);
       }
-      if (this.fireOvercharge >= 1) {
-        this.launchFireArrow(ctx);
-      }
+      ctx.addTrauma(0.05 * dt + this.fireOvercharge * 0.08 * dt);
     }
 
-    // Hold-to-Overcharge World Cutting Slash: 3-beat chant, then hold further to pour CE into Maximum Output!
+    // Hold-to-Overcharge World Cutting Slash (manual release after 3-beat chant — never auto-fires while held!)
     if (this.worldChanting) {
       this.worldChantTimer += dt;
       this.worldOrigin.copy(ctx.castOrigin);
@@ -436,15 +432,14 @@ export class ShrineTechnique implements CursedTechnique {
       }
 
       if (this.worldChantTimer >= this.worldChantDuration) {
-        if (this.worldHeld && this.worldOvercharge < 1) {
+        if (this.worldHeld) {
           const ceCost = WORLD_OVERCHARGE_CE_PER_SEC * dt;
-          if (ctx.infiniteCe || ctx.consumeCe(ceCost)) {
+          if (this.worldOvercharge < 1 && (ctx.infiniteCe || ctx.consumeCe(ceCost))) {
             this.worldOvercharge = Math.min(1, this.worldOvercharge + dt / 1.35);
-            ctx.addTrauma(0.14 * dt);
-          } else {
-            this.executeWorldSlash(ctx);
           }
+          ctx.addTrauma(0.12 * dt);
         } else {
+          // Player already released during the 3-beat chant -> fire now that chant is complete
           this.executeWorldSlash(ctx);
         }
       }
@@ -528,7 +523,8 @@ export class ShrineTechnique implements CursedTechnique {
     const heatUsed = this.furnaceMeter;
     const overcharge = this.fireOvercharge;
     const powerScale = (0.7 + 0.3 * (heatUsed / 100)) * (1.0 + overcharge * 1.35);
-    const supercharged = this.domainActive || overcharge >= 0.75;
+    const thermobaric = this.domainActive && this.domainDustLevel >= 25;
+    const supercharged = thermobaric || this.domainActive || overcharge >= 0.75;
 
     this.furnaceMeter = 0;
     this.fireCharging = false;
@@ -539,18 +535,19 @@ export class ShrineTechnique implements CursedTechnique {
     else dir.normalize();
 
     const origin = ctx.castOrigin.clone().addScaledVector(dir, 0.9);
-    const visual = ctx.vfx.spawnFireArrowMesh(origin, dir, 1 + overcharge * 0.9);
+    const visual = ctx.vfx.spawnFireArrowMesh(origin, dir, (1 + overcharge * 0.9) * (thermobaric ? 1.35 : 1));
     const damage = Math.round(
       FIRE_ARROW_BASE_DAMAGE *
         powerScale *
-        (this.domainActive ? 1.55 : 1.0) *
+        (thermobaric ? 1.85 + (this.domainDustLevel / 100) * 0.6 : this.domainActive ? 1.55 : 1.0) *
         this.damageMultiplier(ctx),
     );
-    const blastRadius =
-      FIRE_ARROW_BASE_RADIUS *
-      (1 + overcharge * 0.75) *
-      (this.domainActive ? 1.45 : 1.0) *
-      ctx.vows.fireRadiusMult;
+    const blastRadius = thermobaric
+      ? DOMAIN_RADIUS + 4
+      : FIRE_ARROW_BASE_RADIUS *
+        (1 + overcharge * 0.75) *
+        (this.domainActive ? 1.45 : 1.0) *
+        ctx.vows.fireRadiusMult;
 
     this.fireArrows.push({
       id: visual.id,
@@ -563,6 +560,7 @@ export class ShrineTechnique implements CursedTechnique {
       damage,
       blastRadius,
       supercharged,
+      thermobaric,
       visual,
     });
 
@@ -573,22 +571,45 @@ export class ShrineTechnique implements CursedTechnique {
   }
 
   private detonateFireArrow(arrow: ActiveFireArrow, hitPos: THREE.Vector3, ctx: TechniqueContext): void {
-    ctx.vfx.spawnFireExplosion(hitPos, arrow.blastRadius, arrow.supercharged);
-    ctx.audio.playFireExplosion(arrow.supercharged);
-    ctx.triggerHitStop(arrow.supercharged ? 0.08 : 0.05);
-    ctx.addTrauma(arrow.supercharged ? 0.72 : 0.48);
-    ctx.vfx.triggerImpactFlash(arrow.supercharged ? 0.18 : 0.11, 'crimson');
+    const isThermobaric = arrow.thermobaric || (this.domainActive && this.domainDustLevel >= 25);
+    const blastCenter = isThermobaric ? this.domainCenter.clone() : hitPos;
 
+    if (isThermobaric) {
+      this.domainDustLevel = 0;
+      ctx.vfx.updateDomainDustCloud?.(false, this.domainCenter, DOMAIN_RADIUS, 0);
+      ctx.vfx.spawnThermobaricDetonation?.(blastCenter, DOMAIN_RADIUS);
+      ctx.vfx.triggerChantBanner(1, '竈・開 — THERMOBARIC FURNACE DETONATION!');
+      globalThis.setTimeout(() => ctx.vfx.triggerChantBanner(0), 2100);
+      if (ctx.audio.playThermobaricDetonation) {
+        ctx.audio.playThermobaricDetonation();
+      } else {
+        ctx.audio.playFireExplosion(true);
+      }
+      ctx.triggerHitStop(0.11);
+      ctx.addTrauma(1.0);
+      ctx.vfx.triggerImpactFlash(0.28, 'crimson');
+    } else {
+      ctx.vfx.spawnFireExplosion(hitPos, arrow.blastRadius, arrow.supercharged);
+      ctx.audio.playFireExplosion(arrow.supercharged);
+      ctx.triggerHitStop(arrow.supercharged ? 0.08 : 0.05);
+      ctx.addTrauma(arrow.supercharged ? 0.72 : 0.48);
+      ctx.vfx.triggerImpactFlash(arrow.supercharged ? 0.18 : 0.11, 'crimson');
+    }
+
+    const effectiveRadius = isThermobaric ? DOMAIN_RADIUS + 4 : arrow.blastRadius;
     for (const target of ctx.targets) {
       if (!target.isAlive) continue;
-      const dist = distToTargetSurface(hitPos, target);
-      if (dist > arrow.blastRadius) continue;
+      const dist = distToTargetSurface(blastCenter, target);
+      if (dist > effectiveRadius) continue;
 
-      const falloff = 1 - Math.min(0.45, (dist / arrow.blastRadius) * 0.45);
-      const dmg = Math.round(arrow.damage * falloff);
-      const outDir = target.position.clone().sub(hitPos).normalize();
-      target.applyKnockback?.(outDir, arrow.supercharged ? 20 : 13);
-      const res = target.takeDamage(dmg, 'fire_arrow', hitPos, 0);
+      const falloff = isThermobaric ? 1 : 1 - Math.min(0.45, (dist / effectiveRadius) * 0.45);
+      // Thermobaric Furnace obliterates every intact building inside Malevolent Shrine into floor rubble!
+      const dmg = isThermobaric && target.isPillar
+        ? Math.max(arrow.damage, target.maxHp * 2)
+        : Math.round(arrow.damage * falloff);
+      const outDir = target.position.clone().sub(blastCenter).normalize();
+      target.applyKnockback?.(outDir, isThermobaric ? 28 : arrow.supercharged ? 20 : 13);
+      const res = target.takeDamage(dmg, 'fire_arrow', blastCenter, 0);
       const popPos = new THREE.Vector3(
         target.position.x,
         target.position.y + target.height * 0.65,
@@ -598,9 +619,11 @@ export class ShrineTechnique implements CursedTechnique {
         popPos,
         res.adapted
           ? `${res.dealt} ADAPT ${res.adaptationPct}%`
-          : arrow.supercharged
-            ? `${res.dealt} MAX FURNACE!`
-            : `${res.dealt} 🔥`,
+          : isThermobaric
+            ? `${res.dealt} 竈・開 THERMOBARIC!`
+            : arrow.supercharged
+              ? `${res.dealt} MAX FURNACE!`
+              : `${res.dealt} 🔥`,
         res.adapted ? 'resist' : 'fire',
       );
       if (!target.isPillar) {
@@ -609,7 +632,7 @@ export class ShrineTechnique implements CursedTechnique {
         ctx.registerComboHit(res.killed);
       }
       if (res.killed) {
-        ctx.vfx.spawnDicedShatter(target, Boolean(target.isPillar), 1.1);
+        ctx.vfx.spawnDicedShatter(target, Boolean(target.isPillar), isThermobaric ? 1.4 : 1.1);
         if (ctx.vows.healOnKill > 0 && !target.isPillar) ctx.healPlayer(ctx.vows.healOnKill);
       }
     }
@@ -767,6 +790,7 @@ export class ShrineTechnique implements CursedTechnique {
         !hitPos &&
         (a.position.y <= 0.25 ||
           a.distanceTraveled >= a.maxRange ||
+          (a.thermobaric && a.distanceTraveled >= 10) ||
           (!ctx.isInfiniteArena &&
             (Math.abs(a.position.x) > boundary || Math.abs(a.position.z) > boundary)))
       ) {
@@ -913,6 +937,7 @@ export class ShrineTechnique implements CursedTechnique {
   private updateDomain(dt: number, ctx: TechniqueContext): void {
     if (!this.domainActive) {
       ctx.vfx.updateDomainVisuals(false, 0, this.domainTotalDuration);
+      ctx.vfx.updateDomainDustCloud?.(false, this.domainCenter, DOMAIN_RADIUS, 0);
       return;
     }
 
@@ -920,7 +945,13 @@ export class ShrineTechnique implements CursedTechnique {
     this.domainTickTimer -= dt;
     this.domainVisualTimer -= dt;
 
+    // Malevolent Shrine continuously pulverizes surroundings into explosive cursed dust
+    this.domainDustLevel = Math.min(100, this.domainDustLevel + 18 * dt);
+    // Rapidly prime Furnace (開) inside the Domain so the player can trigger the thermobaric bomb!
+    this.addFurnaceHeat(26 * dt, ctx.vows.furnaceGainMult);
+
     ctx.vfx.updateDomainVisuals(true, Math.max(0, this.domainRemaining), this.domainTotalDuration);
+    ctx.vfx.updateDomainDustCloud?.(true, this.domainCenter, DOMAIN_RADIUS, this.domainDustLevel / 100);
 
     if (this.domainVisualTimer <= 0) {
       this.domainVisualTimer = 0.065;
@@ -945,11 +976,13 @@ export class ShrineTechnique implements CursedTechnique {
         const res = target.takeDamage(tickDmg, 'domain', hitPos, Math.random() * Math.PI);
         ctx.vfx.spawnDomainRandomSlash(this.domainCenter, DOMAIN_RADIUS, hitPos);
         ctx.vfx.spawnDamagePopup(hitPos, `${res.dealt}`, 'domain');
+        this.domainDustLevel = Math.min(100, this.domainDustLevel + (target.isPillar ? 9 : 6));
         if (!target.isPillar) {
           this.addFurnaceHeat(4.5, ctx.vows.furnaceGainMult);
           ctx.registerComboHit(res.killed);
         }
         if (res.killed) {
+          if (target.isPillar) this.domainDustLevel = Math.min(100, this.domainDustLevel + 16);
           ctx.vfx.spawnDicedShatter(target, Boolean(target.isPillar), 0.9);
           ctx.addTrauma(0.18);
           if (ctx.vows.healOnKill > 0 && !target.isPillar) ctx.healPlayer(ctx.vows.healOnKill);
@@ -964,10 +997,12 @@ export class ShrineTechnique implements CursedTechnique {
     if (this.domainRemaining <= 0) {
       this.domainActive = false;
       this.domainRemaining = 0;
+      this.domainDustLevel = 0;
       // Non-spammable Domain Expansion: enter 18s CT Burnout before Domain can charge again
       this.domainBurnoutRemaining = DOMAIN_BURNOUT_DURATION;
       ctx.vfx.triggerDomainBanner(false);
       ctx.vfx.updateDomainVisuals(false, 0, this.domainTotalDuration);
+      ctx.vfx.updateDomainDustCloud?.(false, this.domainCenter, DOMAIN_RADIUS, 0);
       ctx.audio.stopDomainAmbience();
     }
   }
@@ -1002,6 +1037,8 @@ export class ShrineTechnique implements CursedTechnique {
       domainActive: this.domainActive,
       domainTimeRemaining: this.domainRemaining,
       domainBurnoutRemaining: this.domainBurnoutRemaining,
+      domainDustLevel: this.domainDustLevel,
+      thermobaricReady: this.domainActive && this.domainDustLevel >= 25 && this.furnaceMeter >= FIRE_ARROW_MIN_HEAT,
       dismantleCooldownRatio: Math.max(0, this.dismantleCooldown / DISMANTLE_COOLDOWN),
     };
   }
@@ -1036,6 +1073,7 @@ export class ShrineTechnique implements CursedTechnique {
     this.domainActive = false;
     this.domainRemaining = 0;
     this.domainBurnoutRemaining = 0;
+    this.domainDustLevel = 0;
     this.domainTickTimer = 0;
     this.domainVisualTimer = 0;
   }

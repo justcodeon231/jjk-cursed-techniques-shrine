@@ -16,7 +16,7 @@ import { MegumiTechnique } from '../techniques/MegumiTechnique';
 import { ModuloYujiTechnique } from '../techniques/ModuloYujiTechnique';
 import { ShrineTechnique } from '../techniques/ShrineTechnique';
 import { VfxManager } from '../vfx/VfxManager';
-import { ArenaManager, type ArenaId } from '../world/ArenaBiome';
+import { ArenaManager, type ArenaId, type SolarSpeedMode, type TimePreset } from '../world/ArenaBiome';
 import { CameraController } from './CameraController';
 import { InputManager } from './InputManager';
 import { TouchControls } from './TouchControls';
@@ -55,6 +55,7 @@ export class GameEngine {
 
   private state: GameState = 'title';
   private mode: GameMode = 'survival';
+  private settingsOpen = false;
   private hasStartedOnce = false;
   private lastTime = 0;
   private hitStopTimer = 0;
@@ -74,6 +75,7 @@ export class GameEngine {
   // HUD DOM refs
   private readonly hudEl: HTMLElement;
   private readonly titleOverlay: HTMLElement;
+  private readonly settingsDrawer: HTMLElement | null;
   private readonly vowOverlay: HTMLElement;
   private readonly vowCardsEl: HTMLElement;
   private readonly vowSubtitleEl: HTMLElement;
@@ -108,12 +110,15 @@ export class GameEngine {
   private readonly slotFirePct: HTMLElement | null;
   private readonly slotWorld: HTMLElement | null;
   private readonly slotWorldPct: HTMLElement | null;
+  private readonly slotSd: HTMLElement | null;
   private readonly slotDomain: HTMLElement | null;
   private readonly btnMaxDomain: HTMLElement | null;
   private readonly btnToggleSound: HTMLElement | null;
   private readonly btnToggleCam: HTMLButtonElement | null;
   private readonly btnFullscreen: HTMLButtonElement | null;
   private readonly btnTitleFullscreen: HTMLButtonElement | null;
+  private readonly btnAimAssist: HTMLButtonElement | null;
+  private readonly btnSolarSpeed: HTMLButtonElement | null;
   private readonly fullscreenToast: HTMLElement | null;
   private readonly gameOverStats: HTMLElement;
 
@@ -183,6 +188,7 @@ export class GameEngine {
 
     this.hudEl = this.mustGet('hud');
     this.titleOverlay = this.mustGet('title-overlay');
+    this.settingsDrawer = document.getElementById('settings-drawer');
     this.vowOverlay = this.mustGet('vow-overlay');
     this.vowCardsEl = this.mustGet('vow-cards');
     this.vowSubtitleEl = this.mustGet('vow-subtitle');
@@ -217,12 +223,15 @@ export class GameEngine {
     this.slotFirePct = document.getElementById('slot-fire-pct');
     this.slotWorld = document.getElementById('slot-world');
     this.slotWorldPct = document.getElementById('slot-world-pct');
+    this.slotSd = document.getElementById('slot-sd');
     this.slotDomain = document.getElementById('slot-domain');
     this.btnMaxDomain = document.getElementById('btn-max-domain');
     this.btnToggleSound = document.getElementById('btn-toggle-sound');
     this.btnToggleCam = document.getElementById('btn-toggle-cam') as HTMLButtonElement | null;
     this.btnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement | null;
     this.btnTitleFullscreen = document.getElementById('btn-title-fullscreen') as HTMLButtonElement | null;
+    this.btnAimAssist = document.getElementById('btn-aim-assist') as HTMLButtonElement | null;
+    this.btnSolarSpeed = document.getElementById('btn-solar-speed') as HTMLButtonElement | null;
     this.fullscreenToast = document.getElementById('fullscreen-toast');
     this.gameOverStats = this.mustGet('gameover-stats');
 
@@ -382,7 +391,17 @@ export class GameEngine {
       this.audio.unlock();
       this.resume();
     });
-    document.getElementById('btn-open-menu')?.addEventListener('click', () => this.pause());
+    document.getElementById('btn-open-settings')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.audio.unlock();
+      this.openSettings();
+    });
+    document.getElementById('btn-close-settings')?.addEventListener('click', () => this.closeSettings());
+    document.getElementById('settings-backdrop')?.addEventListener('click', () => this.closeSettings());
+    document.getElementById('btn-settings-resume')?.addEventListener('click', () => this.closeSettings());
+    document.getElementById('btn-open-menu')?.addEventListener('click', () => {
+      this.pause();
+    });
     document.getElementById('btn-retry-survival')?.addEventListener('click', () => {
       this.audio.unlock();
       this.startGame('survival');
@@ -395,8 +414,9 @@ export class GameEngine {
       this.audio.unlock();
       const muted = this.audio.toggleMute();
       if (this.btnToggleSound) {
-        this.btnToggleSound.textContent = muted ? 'Sound: OFF' : 'Sound: ON';
+        this.btnToggleSound.textContent = muted ? 'OFF' : 'ON';
         this.btnToggleSound.setAttribute('aria-pressed', String(!muted));
+        this.btnToggleSound.classList.toggle('active', !muted);
       }
     });
     this.btnToggleCam?.addEventListener('click', (e) => {
@@ -413,6 +433,37 @@ export class GameEngine {
       e.stopPropagation();
       this.audio.unlock();
       void this.toggleFullscreen();
+    });
+
+    this.btnAimAssist?.addEventListener('click', () => {
+      const order: Array<'off' | 'subtle' | 'assist'> = ['off', 'subtle', 'assist'];
+      const next = order[(order.indexOf(this.cameraCtrl.aimAssistMode) + 1) % order.length];
+      this.cameraCtrl.aimAssistMode = next;
+      if (this.btnAimAssist) {
+        this.btnAimAssist.textContent = next.toUpperCase();
+        this.btnAimAssist.classList.toggle('active', next !== 'off');
+      }
+    });
+
+    this.btnSolarSpeed?.addEventListener('click', () => {
+      const order: SolarSpeedMode[] = ['normal', 'fast', 'paused'];
+      const next = order[(order.indexOf(this.arena.getSolarSpeed()) + 1) % order.length];
+      this.arena.setSolarSpeed(next);
+      if (this.btnSolarSpeed) {
+        this.btnSolarSpeed.textContent = next.toUpperCase();
+        this.btnSolarSpeed.classList.toggle('active', next !== 'paused');
+      }
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('.time-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.dataset.time as TimePreset | undefined;
+        if (!preset) return;
+        this.arena.setTimePreset(preset);
+        this.vfx.setBaseFogHex(this.arena.getCurrentFogHex());
+        document.querySelectorAll('.time-preset-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
     });
 
     document.getElementById('btn-spawn-grunt')?.addEventListener('click', () => {
@@ -436,6 +487,26 @@ export class GameEngine {
     });
   }
 
+  public openSettings(): void {
+    if (this.state !== 'playing' || !this.settingsDrawer) return;
+    this.settingsOpen = true;
+    this.state = 'paused';
+    this.input.clearInputs();
+    this.input.exitPointerLock();
+    this.audio.stopCleaveHold();
+    this.settingsDrawer.classList.remove('hidden');
+  }
+
+  public closeSettings(resumePlay = true): void {
+    if (!this.settingsOpen) return;
+    this.settingsOpen = false;
+    this.settingsDrawer?.classList.add('hidden');
+    if (resumePlay && this.state === 'paused') {
+      this.state = 'playing';
+      this.lastTime = performance.now();
+    }
+  }
+
   private isFullscreen(): boolean {
     const doc = document as Document & { webkitFullscreenElement?: Element | null };
     return Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
@@ -445,8 +516,9 @@ export class GameEngine {
     const active = this.isFullscreen();
     document.body.classList.toggle('is-fullscreen', active);
     if (this.btnFullscreen) {
-      this.btnFullscreen.textContent = active ? '✕ Exit' : '⛶ Full';
+      this.btnFullscreen.textContent = active ? '✕ Exit' : '⛶ Enter';
       this.btnFullscreen.setAttribute('aria-pressed', String(active));
+      this.btnFullscreen.classList.toggle('active', active);
     }
     if (this.btnTitleFullscreen) {
       this.btnTitleFullscreen.textContent = active ? '✕ Exit Full Screen' : '⛶ Enter Full Screen';
@@ -612,7 +684,9 @@ export class GameEngine {
   }
 
   public pause(): void {
-    if (this.state !== 'playing') return;
+    if (this.state !== 'playing' && !this.settingsOpen) return;
+    this.settingsOpen = false;
+    this.settingsDrawer?.classList.add('hidden');
     this.state = 'paused';
     this.input.clearInputs();
     this.input.exitPointerLock();
@@ -622,6 +696,10 @@ export class GameEngine {
   }
 
   public resume(): void {
+    if (this.settingsOpen) {
+      this.closeSettings(true);
+      return;
+    }
     if (this.state !== 'paused') return;
     this.state = 'playing';
     this.titleOverlay.classList.add('hidden');
@@ -661,6 +739,7 @@ export class GameEngine {
       this.player.setBodyVisible(true);
       this.vfx.update(rawDt, this.camera, window.innerWidth, window.innerHeight);
       this.arena.update(rawDt, this.player.position);
+      this.vfx.setBaseFogHex(this.arena.getCurrentFogHex());
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -758,6 +837,31 @@ export class GameEngine {
       audio: this.audio,
     };
 
+    // Gojo Limitless Flight Toggle (SPACE on desktop / 浮 FLY pill on mobile)
+    if (snap.flightTogglePressed && this.player.canFly()) {
+      const flying = this.player.toggleFlight();
+      this.audio.playDash();
+      this.vfx.spawnShockwaveRing(this.player.position, 4.2, 0x38bdf8);
+      this.vfx.spawnDamagePopup(
+        this.player.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+        flying ? '無下限 FLIGHT ON' : 'LANDED',
+        'world',
+      );
+    }
+
+    // New Shadow Style: Auto-Countering Simple Domain (Q on desktop / 簡易 SD pill on mobile)
+    if (snap.simpleDomainPressed) {
+      if (this.player.activateSimpleDomain()) {
+        this.audio.playSimpleDomainCounter();
+        this.vfx.spawnShockwaveRing(this.player.position, this.player.simpleDomainRadius, 0x7dd3fc);
+        this.vfx.spawnDamagePopup(
+          this.player.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+          'シン・陰流 簡易領域!',
+          'world',
+        );
+      }
+    }
+
     // Dash (Cursed Step) + Perfect Dodge Black Flash
     const camFwd = this.cameraCtrl.getHorizontalForward();
     const camRight = this.cameraCtrl.getHorizontalRight();
@@ -813,7 +917,33 @@ export class GameEngine {
       this.vows.modifiers.ceRegenMult * zoneMult,
       zoneMult,
       this.arena.isInfinite(),
+      this.cameraCtrl.pitch,
+      snap.ascendInput,
     );
+
+    // Simple Domain visual barrier & auto-counter strikes against intruding curses
+    this.vfx.updateSimpleDomainRing(
+      this.player.simpleDomainActive,
+      this.player.position,
+      this.player.simpleDomainRadius,
+    );
+    this.player.updateSimpleDomainAutoCounter(dt, targets, (intruder, counterDmg) => {
+      const hitPos = intruder.position.clone().add(new THREE.Vector3(0, intruder.height * 0.55, 0));
+      const outDir = intruder.position.clone().sub(this.player.position).setY(0).normalize();
+      intruder.applyKnockback?.(outDir, 16);
+      intruder.applyStun?.(0.5);
+      const res = intruder.takeDamage(counterDmg, 'cleave', hitPos);
+      this.vfx.spawnSimpleDomainCounterSlash(this.player.position, intruder.position);
+      this.vfx.spawnDamagePopup(hitPos, `${res.dealt} 簡易領域 COUNTER!`, 'world');
+      this.audio.playSimpleDomainCounter();
+      this.cameraCtrl.addTrauma(0.18);
+      this.comboCount++;
+      this.comboTimer = 3.6;
+      if (res.killed) {
+        this.kills++;
+        this.vfx.spawnDicedShatter(intruder, false, 1.0);
+      }
+    });
 
     this.enemies.update(
       dt,
@@ -834,6 +964,7 @@ export class GameEngine {
     );
 
     this.arena.update(dt, this.player.position);
+    this.vfx.setBaseFogHex(this.arena.getCurrentFogHex());
     this.cameraCtrl.update(
       dt,
       this.player.position,
@@ -887,7 +1018,11 @@ export class GameEngine {
         : techHud.domainMeter;
     this.domainFill.style.width = `${Math.min(100, domainPct)}%`;
     this.domainValue.textContent = techHud.domainActive
-      ? `${techHud.domainTimeRemaining.toFixed(1)}s`
+      ? techHud.thermobaricReady
+        ? `${techHud.domainTimeRemaining.toFixed(1)}s · 開 FUGA!`
+        : techHud.domainDustLevel !== undefined && techHud.domainDustLevel > 5
+          ? `${techHud.domainTimeRemaining.toFixed(1)}s · DUST ${Math.floor(techHud.domainDustLevel)}%`
+          : `${techHud.domainTimeRemaining.toFixed(1)}s`
       : techHud.domainBurnoutRemaining > 0
         ? `BURNOUT ${Math.ceil(techHud.domainBurnoutRemaining)}s`
         : `${Math.floor(techHud.domainMeter)}%`;
@@ -920,19 +1055,30 @@ export class GameEngine {
 
     if (techHud.fireArrowCharging) {
       this.cleavePrompt.classList.remove('hidden');
-      this.cleavePromptText.textContent = `OVERCHARGING ${Math.round(techHud.fireArrowCharge * 100)}%`;
-      this.cleaveTargetTag.textContent = `${techHud.meta.special1.label} · DRAINS CE`;
+      this.cleavePromptText.textContent =
+        techHud.fireArrowCharge >= 0.99
+          ? 'MAX OUTPUT 100% — RELEASE!'
+          : `OVERCHARGING ${Math.round(techHud.fireArrowCharge * 100)}%`;
+      this.cleaveTargetTag.textContent = techHud.thermobaricReady
+        ? '竈・開 THERMOBARIC IGNITION'
+        : `${techHud.meta.special1.label} · RELEASE TO FIRE`;
     } else if (techHud.worldSlashChanting && techHud.special2Charge > 0) {
       this.cleavePrompt.classList.remove('hidden');
-      this.cleavePromptText.textContent = `MAX OUTPUT ${Math.round(techHud.special2Charge * 100)}%`;
-      this.cleaveTargetTag.textContent = `${techHud.meta.special2.label} · DRAINS CE`;
+      this.cleavePromptText.textContent =
+        techHud.special2Charge >= 0.99
+          ? 'MAX OUTPUT 100% — RELEASE!'
+          : `OVERCHARGING ${Math.round(techHud.special2Charge * 100)}%`;
+      this.cleaveTargetTag.textContent = `${techHud.meta.special2.label} · RELEASE TO FIRE`;
     } else if (techHud.cleaveInSweetSpot) {
       this.cleavePrompt.classList.remove('hidden');
       this.cleavePromptText.textContent = 'RELEASE FOR 黒閃 BLACK FLASH!';
       this.cleaveTargetTag.textContent = techHud.cleaveTargetName.toUpperCase();
     } else if (techHud.cleaveHolding) {
       this.cleavePrompt.classList.remove('hidden');
-      this.cleavePromptText.textContent = `CHARGING ${Math.round(techHud.cleaveProgress * 100)}%`;
+      this.cleavePromptText.textContent =
+        techHud.cleaveProgress >= 0.99
+          ? 'MAX 100% — RELEASE!'
+          : `CHARGING ${Math.round(techHud.cleaveProgress * 100)}%`;
       this.cleaveTargetTag.textContent = techHud.cleaveTargetName.toUpperCase();
     } else if (techHud.cleaveInRange && techHud.cleaveTargetName && !['REVERSAL: RED', 'MAX ELEPHANT'].includes(techHud.cleaveTargetName)) {
       this.cleavePrompt.classList.remove('hidden');
@@ -949,26 +1095,43 @@ export class GameEngine {
 
     this.slotCleave?.classList.toggle('ready', techHud.cleaveInRange && !techHud.cleaveHolding);
     this.slotCleave?.classList.toggle('active', techHud.cleaveHolding);
-    this.slotFire?.classList.toggle('ready', techHud.fireArrowReady);
-    if (this.slotFirePct) this.slotFirePct.textContent = `${Math.floor(techHud.furnaceMeter)}%`;
+    this.slotFire?.classList.toggle('ready', techHud.fireArrowReady || Boolean(techHud.thermobaricReady));
+    if (this.slotFirePct) {
+      this.slotFirePct.textContent = techHud.thermobaricReady ? '開 READY' : `${Math.floor(techHud.furnaceMeter)}%`;
+    }
     this.slotWorld?.classList.toggle('domain-ready', techHud.worldSlashReady);
     if (this.slotWorldPct) this.slotWorldPct.textContent = `${Math.floor(techHud.worldSlashMeter)}%`;
+    this.slotSd?.classList.toggle('ready', this.player.simpleDomainActive);
     this.slotDomain?.classList.toggle('domain-ready', techHud.domainReady || techHud.domainActive);
 
     const showHint = !this.touch.isVisible() && !pointerLocked && this.state === 'playing';
     this.pointerHint.classList.toggle('hidden', !showHint);
 
-    this.touch.syncHud(techHud, this.player.getDashCooldownRatio());
+    this.touch.syncHud(
+      techHud,
+      this.player.getDashCooldownRatio(),
+      this.player.canFly(),
+      this.player.isFlying,
+      this.player.simpleDomainActive,
+      this.player.simpleDomainCooldown,
+    );
   }
 
   private exposeDiagnostics(): void {
     (window as unknown as { __JJK_GAME__: () => Record<string, unknown> }).__JJK_GAME__ = () => ({
       state: this.state,
       mode: this.mode,
+      settingsOpen: this.settingsOpen,
       sorcerer: this.registry.getActive()?.id,
       arena: this.arena.currentArena,
       sector: this.arena.getSectorLabel(),
+      timeOfDay: this.arena.getTimeOfDay(),
+      timeLabel: this.arena.getTimeLabel(),
       cameraMode: this.cameraCtrl.mode,
+      aimAssistMode: this.cameraCtrl.aimAssistMode,
+      isFlying: this.player.isFlying,
+      altitude: Number(this.player.position.y.toFixed(2)),
+      simpleDomainActive: this.player.simpleDomainActive,
       hp: this.player.hp,
       ce: this.player.ce,
       enemyCount: this.enemies.enemies.length,

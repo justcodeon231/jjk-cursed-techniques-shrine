@@ -15,12 +15,15 @@ export interface TouchSnapshot {
   worldHeld: boolean;
   dashPressed: boolean;
   domainPressed: boolean;
+  flightTogglePressed: boolean;
+  simpleDomainPressed: boolean;
 }
 
 /**
  * Multi-touch mobile controller with a clean 2-ring ergonomic action arc:
- * Inner arc: Dismantle (解), Cleave (捌), Dash (步), Malevolent Shrine (領域)
- * Outer arc: Fire Arrow (竈), World Cutting Slash (断)
+ * Inner arc: Dismantle (解), Cleave (捌), Dash (步), Domain Expansion (領域)
+ * Outer arc: Special 1 (竈), Special 2 (断)
+ * Left auxiliary pills: Simple Domain (簡易 SD) & Gojo Limitless Flight (浮 FLY)
  */
 export class TouchControls {
   private readonly touchLayer: HTMLElement;
@@ -33,7 +36,9 @@ export class TouchControls {
   private readonly btnDomain: HTMLButtonElement;
   private readonly btnFire: HTMLButtonElement;
   private readonly btnWorld: HTMLButtonElement;
-  private readonly btnToggleTouch: HTMLButtonElement;
+  private readonly btnFly: HTMLButtonElement | null;
+  private readonly btnSimpleDomain: HTMLButtonElement | null;
+  private readonly btnToggleTouch: HTMLButtonElement | null;
 
   private readonly cleaveProgressCircle: SVGCircleElement | null;
   private readonly cleaveBadge: HTMLElement | null;
@@ -76,6 +81,8 @@ export class TouchControls {
   private worldHeld = false;
   private dashQueued = false;
   private domainQueued = false;
+  private flightToggleQueued = false;
+  private simpleDomainQueued = false;
 
   private onFirstGesture?: () => void;
 
@@ -92,7 +99,9 @@ export class TouchControls {
     this.btnDomain = this.mustGet('btn-touch-domain') as HTMLButtonElement;
     this.btnFire = this.mustGet('btn-touch-fire') as HTMLButtonElement;
     this.btnWorld = this.mustGet('btn-touch-world') as HTMLButtonElement;
-    this.btnToggleTouch = this.mustGet('btn-toggle-touch') as HTMLButtonElement;
+    this.btnFly = document.getElementById('btn-touch-fly') as HTMLButtonElement | null;
+    this.btnSimpleDomain = document.getElementById('btn-touch-sd') as HTMLButtonElement | null;
+    this.btnToggleTouch = document.getElementById('btn-toggle-touch') as HTMLButtonElement | null;
 
     this.cleaveProgressCircle = document.getElementById(
       'touch-cleave-progress',
@@ -133,8 +142,11 @@ export class TouchControls {
     this.enabled = visible;
     this.touchLayer.classList.toggle('hidden', !visible);
     if (this.desktopStrip) this.desktopStrip.classList.toggle('hidden', visible);
-    this.btnToggleTouch.textContent = visible ? 'Touch: ON' : 'Touch: OFF';
-    this.btnToggleTouch.setAttribute('aria-pressed', String(visible));
+    if (this.btnToggleTouch) {
+      this.btnToggleTouch.textContent = visible ? 'ON' : 'OFF';
+      this.btnToggleTouch.setAttribute('aria-pressed', String(visible));
+      this.btnToggleTouch.classList.toggle('active', visible);
+    }
     if (!visible) this.resetStates();
   }
 
@@ -159,14 +171,16 @@ export class TouchControls {
     this.worldHeld = false;
     this.dashQueued = false;
     this.domainQueued = false;
+    this.flightToggleQueued = false;
+    this.simpleDomainQueued = false;
     this.joystickKnob.style.transform = 'translate(0px, 0px)';
     this.joystickZone.classList.remove('active');
     this.btnDismantle.classList.remove('pressed');
-    this.btnCleave.classList.remove('pressed', 'holding', 'sweet-spot');
+    this.btnCleave.classList.remove('pressed', 'holding', 'sweet-spot', 'max-charge');
     this.btnDash.classList.remove('pressed');
     this.btnDomain.classList.remove('pressed');
-    this.btnFire.classList.remove('pressed');
-    this.btnWorld.classList.remove('pressed');
+    this.btnFire.classList.remove('pressed', 'max-charge', 'thermobaric-ready');
+    this.btnWorld.classList.remove('pressed', 'max-charge');
   }
 
   private notifyGesture(): void {
@@ -176,10 +190,24 @@ export class TouchControls {
   private bindEvents(): void {
     this.touchLayer.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    this.btnToggleTouch.addEventListener('click', (e) => {
+    this.btnToggleTouch?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.notifyGesture();
       this.toggleTouchVisible();
+    });
+
+    this.btnFly?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.notifyGesture();
+      this.flightToggleQueued = true;
+    });
+
+    this.btnSimpleDomain?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.notifyGesture();
+      this.simpleDomainQueued = true;
     });
 
     // Virtual Joystick
@@ -400,11 +428,15 @@ export class TouchControls {
       worldHeld: this.worldHeld,
       dashPressed: this.dashQueued,
       domainPressed: this.domainQueued,
+      flightTogglePressed: this.flightToggleQueued,
+      simpleDomainPressed: this.simpleDomainQueued,
     };
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
     this.dashQueued = false;
     this.domainQueued = false;
+    this.flightToggleQueued = false;
+    this.simpleDomainQueued = false;
     return snap;
   }
 
@@ -415,12 +447,31 @@ export class TouchControls {
     if (s && s.textContent !== sub) s.textContent = sub;
   }
 
-  public syncHud(hud: TechniqueHudState, dashCooldownRatio: number): void {
+  public syncHud(
+    hud: TechniqueHudState,
+    dashCooldownRatio: number,
+    canFly = false,
+    isFlying = false,
+    simpleDomainActive = false,
+    simpleDomainCooldown = 0,
+  ): void {
     // Sync dynamic sorcerer kanji & labels on all 5 technique buttons
     this.setBtnText(this.btnDismantle, hud.meta.primary.kanji, hud.meta.primary.label);
     this.setBtnText(this.btnCleave, hud.meta.secondary.kanji, hud.meta.secondary.label);
-    this.setBtnText(this.btnFire, hud.meta.special1.kanji, hud.meta.special1.label);
-    this.setBtnText(this.btnWorld, hud.meta.special2.kanji, hud.meta.special2.label);
+    this.setBtnText(
+      this.btnFire,
+      hud.thermobaricReady ? '開' : hud.meta.special1.kanji,
+      hud.fireArrowCharging && hud.fireArrowCharge >= 0.99
+        ? 'MAX!'
+        : hud.thermobaricReady
+          ? 'IGNITE!'
+          : hud.meta.special1.label,
+    );
+    this.setBtnText(
+      this.btnWorld,
+      hud.meta.special2.kanji,
+      hud.worldSlashChanting && hud.special2Charge >= 0.99 ? 'MAX!' : hud.meta.special2.label,
+    );
     this.setBtnText(
       this.btnDomain,
       hud.meta.domain.kanji,
@@ -430,12 +481,14 @@ export class TouchControls {
     this.btnCleave.classList.toggle('in-range', hud.cleaveInRange && !hud.cleaveHolding);
     this.btnCleave.classList.toggle('holding', hud.cleaveHolding);
     this.btnCleave.classList.toggle('sweet-spot', hud.cleaveInSweetSpot);
+    this.btnCleave.classList.toggle('max-charge', hud.cleaveHolding && hud.cleaveProgress >= 0.99);
     if (this.cleaveProgressCircle) {
       const offset = CLEAVE_ARC_LEN * (1 - Math.max(0, Math.min(1, hud.cleaveProgress)));
       this.cleaveProgressCircle.style.strokeDashoffset = offset.toFixed(2);
     }
     if (this.cleaveBadge) {
       if (hud.cleaveInSweetSpot) this.cleaveBadge.textContent = '黒閃 NOW!';
+      else if (hud.cleaveHolding && hud.cleaveProgress >= 0.99) this.cleaveBadge.textContent = 'MAX!';
       else if (hud.cleaveHolding) this.cleaveBadge.textContent = `${Math.round(hud.cleaveProgress * 100)}%`;
       else if (hud.cleaveInRange) this.cleaveBadge.textContent = 'HOLD!';
       else this.cleaveBadge.textContent = 'CLOSE';
@@ -452,6 +505,8 @@ export class TouchControls {
     }
 
     this.btnFire.classList.toggle('ready', hud.fireArrowReady);
+    this.btnFire.classList.toggle('max-charge', hud.fireArrowCharging && hud.fireArrowCharge >= 0.99);
+    this.btnFire.classList.toggle('thermobaric-ready', Boolean(hud.thermobaricReady));
     if (this.fireProgressCircle) {
       const frac = hud.fireArrowCharging
         ? hud.fireArrowCharge
@@ -460,6 +515,7 @@ export class TouchControls {
     }
 
     this.btnWorld.classList.toggle('ready', hud.worldSlashReady);
+    this.btnWorld.classList.toggle('max-charge', hud.worldSlashChanting && hud.special2Charge >= 0.99);
     if (this.worldProgressCircle) {
       const frac = hud.worldSlashChanting
         ? Math.max(0.15, hud.special2Charge)
@@ -469,6 +525,21 @@ export class TouchControls {
 
     if (this.dashCdOverlay) {
       this.dashCdOverlay.style.height = `${Math.round(Math.max(0, Math.min(1, dashCooldownRatio)) * 100)}%`;
+    }
+
+    if (this.btnFly) {
+      this.btnFly.classList.toggle('hidden', !canFly);
+      this.btnFly.classList.toggle('active', isFlying);
+      this.btnFly.textContent = isFlying ? '浮 FLYING' : '浮 FLY';
+    }
+    if (this.btnSimpleDomain) {
+      this.btnSimpleDomain.classList.toggle('active', simpleDomainActive);
+      this.btnSimpleDomain.classList.toggle('on-cd', !simpleDomainActive && simpleDomainCooldown > 0);
+      this.btnSimpleDomain.textContent = simpleDomainActive
+        ? '簡易 ACTIVE'
+        : simpleDomainCooldown > 0
+          ? `簡易 ${Math.ceil(simpleDomainCooldown)}s`
+          : '簡易 SD';
     }
   }
 }

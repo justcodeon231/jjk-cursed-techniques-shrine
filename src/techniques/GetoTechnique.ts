@@ -21,7 +21,7 @@ interface SwarmOrb {
   vel: THREE.Vector3;
   life: number;
   damage: number;
-  visual: { id: number; update(pos: THREE.Vector3, scale?: number): void; remove(): void };
+  visual: { id: number; update(pos: THREE.Vector3): void; remove(): void };
 }
 
 export const GETO_META: SorcererAbilityMeta = {
@@ -199,25 +199,23 @@ export class GetoTechnique implements CursedTechnique {
       ctx.vfx.updateCleaveGrid(false, null, 0, ctx.castOrigin, false);
     }
 
+    // Hold-to-Overcharge Rainbow Dragon (manual release only — never auto-fires!)
     if (this.dragonCharging) {
       ctx.setPlayerPose('fire_charge');
-      if (ctx.infiniteCe || ctx.consumeCe(24 * dt)) {
+      if (this.dragonOvercharge < 1 && (ctx.infiniteCe || ctx.consumeCe(24 * dt))) {
         this.dragonOvercharge = Math.min(1, this.dragonOvercharge + dt / 1.4);
-      } else {
-        this.fireRainbowDragon(ctx);
       }
-      if (this.dragonOvercharge >= 1) this.fireRainbowDragon(ctx);
+      ctx.addTrauma(0.05 * dt + this.dragonOvercharge * 0.06 * dt);
     }
 
+    // Hold-to-Overcharge Maximum: Uzumaki (manual release only — never auto-fires!)
     if (this.uzumakiCharging) {
       ctx.setPlayerPose('world_chant');
-      if (ctx.infiniteCe || ctx.consumeCe(32 * dt)) {
+      if (this.uzumakiOvercharge < 1 && (ctx.infiniteCe || ctx.consumeCe(32 * dt))) {
         this.uzumakiOvercharge = Math.min(1, this.uzumakiOvercharge + dt / 1.45);
-        ctx.vfx.updateWorldSlashTelegraph(true, ctx.castOrigin, ctx.aimDirection, this.uzumakiOvercharge, 0xeab308);
-      } else {
-        this.fireUzumaki(ctx);
       }
-      if (this.uzumakiOvercharge >= 1) this.fireUzumaki(ctx);
+      ctx.vfx.updateWorldSlashTelegraph(true, ctx.castOrigin, ctx.aimDirection, this.uzumakiOvercharge, 0xeab308);
+      ctx.addTrauma(0.06 * dt + this.uzumakiOvercharge * 0.08 * dt);
     } else {
       ctx.vfx.updateWorldSlashTelegraph(false, ctx.castOrigin, ctx.aimDirection, 0);
     }
@@ -323,7 +321,9 @@ export class GetoTechnique implements CursedTechnique {
         .applyAxisAngle(new THREE.Vector3(0, 1, 0), k * 0.12)
         .normalize();
       const pos = ctx.castOrigin.clone().addScaledVector(dir, 0.8);
-      const visual = ctx.vfx.spawnEnergyOrbMesh(pos, 0x18181b, 0xeab308, 0.34);
+      const visual = ctx.vfx.spawnCursedSwarmSpirit
+        ? ctx.vfx.spawnCursedSwarmSpirit(pos)
+        : ctx.vfx.spawnEnergyOrbMesh(pos, 0x18181b, 0xeab308, 0.34);
       this.swarm.push({
         pos,
         vel: dir.multiplyScalar(28),
@@ -386,7 +386,8 @@ export class GetoTechnique implements CursedTechnique {
 
     ctx.setPlayerPose('fire_release');
     ctx.triggerPlayerRecoil(0.32 + oc * 0.25);
-    ctx.vfx.spawnEnergyBeam(ctx.castOrigin, dir, len, width * 0.55, 0x38bdf8, 0xeab308, 0.35);
+    ctx.vfx.spawnRainbowDragonSweep?.(ctx.castOrigin, dir, len, 1 + oc * 0.55);
+    ctx.vfx.spawnEnergyBeam(ctx.castOrigin, dir, len, width * 0.42, 0x38bdf8, 0xeab308, 0.32);
     ctx.audio.playFireExplosion(oc >= 0.65);
 
     const end = ctx.castOrigin.clone().addScaledVector(dir, len);
@@ -425,7 +426,8 @@ export class GetoTechnique implements CursedTechnique {
 
     ctx.setPlayerPose('world_release');
     ctx.triggerPlayerRecoil(0.5);
-    ctx.vfx.spawnEnergyBeam(ctx.castOrigin, dir, len, width * 0.65, 0x18181b, 0xeab308, 0.45);
+    ctx.vfx.spawnUzumakiVortex?.(ctx.castOrigin, dir, width, len);
+    ctx.vfx.spawnEnergyBeam(ctx.castOrigin, dir, len, width * 0.58, 0x18181b, 0xeab308, 0.45);
     ctx.vfx.triggerImpactFlash(0.24, 'world');
     ctx.audio.playWorldSlash();
     ctx.triggerHitStop(0.09);

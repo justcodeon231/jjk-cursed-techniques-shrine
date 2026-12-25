@@ -15,9 +15,11 @@ import {
 
 interface AlliedMahoraga {
   pos: THREE.Vector3;
+  facingYaw: number;
   life: number;
   attackTimer: number;
-  visual: { id: number; update(pos: THREE.Vector3, scale?: number): void; remove(): void };
+  rig?: { update(pos: THREE.Vector3, facingYaw: number, dt: number, swinging: boolean): void; remove(): void };
+  visual?: { id: number; update(pos: THREE.Vector3, scale?: number): void; remove(): void };
 }
 
 export const MEGUMI_META: SorcererAbilityMeta = {
@@ -151,38 +153,35 @@ export class MegumiTechnique implements CursedTechnique {
     this.zoneTimer = Math.max(0, this.zoneTimer - dt);
     this.domainBurnoutRemaining = Math.max(0, this.domainBurnoutRemaining - dt);
 
+    // Hold-to-Overcharge Max Elephant (manual release only — never auto-fires!)
     if (this.elephantCharging) {
       ctx.setPlayerPose('cleave_hold');
-      if (ctx.infiniteCe || ctx.consumeCe(24 * dt)) {
+      if (this.elephantOvercharge < 1 && (ctx.infiniteCe || ctx.consumeCe(24 * dt))) {
         this.elephantOvercharge = Math.min(1, this.elephantOvercharge + dt / 1.4);
-        ctx.audio.updateCleaveHold(this.elephantOvercharge, dt);
-      } else {
-        this.fireMaxElephant(ctx);
       }
-      if (this.elephantOvercharge >= 1) this.fireMaxElephant(ctx);
+      ctx.audio.updateCleaveHold(this.elephantOvercharge, dt);
+      ctx.addTrauma(0.05 * dt + this.elephantOvercharge * 0.06 * dt);
     }
 
+    // Hold-to-Overcharge Nue Lightning (manual release only — never auto-fires!)
     if (this.nueCharging) {
       ctx.setPlayerPose('fire_charge');
-      if (ctx.infiniteCe || ctx.consumeCe(22 * dt)) {
+      if (this.nueOvercharge < 1 && (ctx.infiniteCe || ctx.consumeCe(22 * dt))) {
         this.nueOvercharge = Math.min(1, this.nueOvercharge + dt / 1.3);
-      } else {
-        this.fireNueLightning(ctx);
       }
-      if (this.nueOvercharge >= 1) this.fireNueLightning(ctx);
+      ctx.addTrauma(0.05 * dt + this.nueOvercharge * 0.06 * dt);
     }
 
     if (this.primaryHeld && !this.elephantCharging && !this.nueCharging && this.dogCooldown <= 0) {
       this.fireDivineDog(ctx);
     }
 
-    // Autonomous Allied Mahoraga Shikigami AI!
+    // Autonomous Allied Mahoraga Shikigami AI with 3D Dharma Wheel & Sword of Extermination!
     if (this.allyMahoraga) {
       const m = this.allyMahoraga;
       m.life -= dt;
       m.attackTimer -= dt;
 
-      // Find nearest living non-pillar enemy
       let nearest: CombatTarget | null = null;
       let bestDist = Infinity;
       for (const t of ctx.targets) {
@@ -194,14 +193,19 @@ export class MegumiTechnique implements CursedTechnique {
         }
       }
 
+      let swung = false;
       if (nearest) {
         const toTarget = nearest.position.clone().sub(m.pos).setY(0);
         const dist = toTarget.length();
-        if (dist > 2.4) {
+        if (dist > 0.05) {
+          m.facingYaw = Math.atan2(toTarget.x, toTarget.z);
+        }
+        if (dist > 2.6) {
           toTarget.divideScalar(dist);
           m.pos.addScaledVector(toTarget, 11.5 * dt);
         } else if (m.attackTimer <= 0) {
           m.attackTimer = 0.65;
+          swung = true;
           const hitPos = nearest.position.clone().add(new THREE.Vector3(0, nearest.height * 0.55, 0));
           nearest.applyKnockback?.(toTarget.normalize(), 16);
           const res = nearest.takeDamage(Math.round(130 * this.dmgMult(ctx)), 'world_slash', hitPos);
@@ -212,10 +216,15 @@ export class MegumiTechnique implements CursedTechnique {
           if (res.killed) ctx.vfx.spawnDicedShatter(nearest, false, 1.1);
         }
       }
-      m.visual.update(m.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), 1.35);
+      if (m.rig) {
+        m.rig.update(m.pos, m.facingYaw, dt, swung);
+      } else {
+        m.visual?.update(m.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), 1.35);
+      }
 
       if (m.life <= 0) {
-        m.visual.remove();
+        m.rig?.remove();
+        m.visual?.remove();
         this.allyMahoraga = null;
       }
     }
@@ -250,7 +259,8 @@ export class MegumiTechnique implements CursedTechnique {
     this.dogCooldown = 0.24;
     const dir = ctx.aimDirection.clone().normalize();
     const end = ctx.castOrigin.clone().addScaledVector(dir, 18);
-    ctx.vfx.spawnEnergyBeam(ctx.castOrigin, dir, 15, 0.55, 0x1e1b4b, 0x818cf8, 0.16);
+    ctx.vfx.spawnDivineDogLunge?.(ctx.castOrigin, dir, 15);
+    ctx.vfx.spawnEnergyBeam(ctx.castOrigin, dir, 15, 0.35, 0x1e1b4b, 0x818cf8, 0.14);
     ctx.audio.playDismantle(1.1);
     ctx.setPlayerPose('slash_right');
 
@@ -287,6 +297,8 @@ export class MegumiTechnique implements CursedTechnique {
 
     ctx.setPlayerPose('fire_release');
     ctx.triggerPlayerRecoil(0.32 + oc * 0.25);
+    ctx.vfx.spawnMaxElephantManifest?.(ctx.playerPos, dir, 1 + oc * 0.45);
+    ctx.vfx.spawnEnergyBeam(ctx.castOrigin, dir, 14 + oc * 6, 0.9 + oc * 0.6, 0x0284c7, 0xbae6fd, 0.36);
     ctx.vfx.spawnShockwaveRing(impact, radius, 0x38bdf8);
     ctx.audio.playFireExplosion(oc >= 0.65);
     ctx.addTrauma(0.45 + oc * 0.3);
@@ -319,6 +331,7 @@ export class MegumiTechnique implements CursedTechnique {
     const radius = 8.0 + oc * 5.0;
     const dmg = Math.round(130 * (1 + oc * 1.2) * this.dmgMult(ctx));
 
+    ctx.vfx.spawnNueSwoop?.(strikePos, 1 + oc * 0.4);
     ctx.vfx.spawnEnergyBeam(
       strikePos.clone().add(new THREE.Vector3(0, 18, 0)),
       new THREE.Vector3(0, -1, 0),
@@ -349,17 +362,17 @@ export class MegumiTechnique implements CursedTechnique {
   private summonMahoraga(ctx: TechniqueContext): void {
     this.mahoragaMeter = 0;
     if (this.allyMahoraga) {
-      this.allyMahoraga.visual.remove();
+      this.allyMahoraga.rig?.remove();
+      this.allyMahoraga.visual?.remove();
       this.allyMahoraga = null;
     }
     const spawnPos = ctx.playerPos.clone().addScaledVector(ctx.playerForward, 4);
-    const visual = ctx.vfx.spawnEnergyOrbMesh(
-      spawnPos.clone().add(new THREE.Vector3(0, 1.8, 0)),
-      0xdfb15b,
-      0xf2ede4,
-      1.25,
-    );
-    this.allyMahoraga = { pos: spawnPos, life: 14.0, attackTimer: 0.2, visual };
+    spawnPos.y = 0;
+    const rig = ctx.vfx.spawnMahoragaRig?.(spawnPos);
+    const visual = rig
+      ? undefined
+      : ctx.vfx.spawnEnergyOrbMesh(spawnPos.clone().add(new THREE.Vector3(0, 1.8, 0)), 0xdfb15b, 0xf2ede4, 1.25);
+    this.allyMahoraga = { pos: spawnPos, facingYaw: 0, life: 14.0, attackTimer: 0.2, rig, visual };
     ctx.vfx.triggerChantBanner(1, '布瑠部由良由良 — WITH THIS TREASURE I SUMMON MAHORAGA');
     globalThis.setTimeout(() => ctx.vfx.triggerChantBanner(0), 1800);
     ctx.vfx.spawnShockwaveRing(spawnPos, 10, 0xdfb15b);
@@ -401,7 +414,8 @@ export class MegumiTechnique implements CursedTechnique {
   }
 
   public reset(): void {
-    this.allyMahoraga?.visual.remove();
+    this.allyMahoraga?.rig?.remove();
+    this.allyMahoraga?.visual?.remove();
     this.allyMahoraga = null;
     this.dogCooldown = 0;
     this.primaryHeld = false;

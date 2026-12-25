@@ -175,28 +175,24 @@ export class GojoTechnique implements CursedTechnique {
     this.domainBurnoutRemaining = Math.max(0, this.domainBurnoutRemaining - dt);
     this.infinityMeter = Math.min(100, this.infinityMeter + 7 * dt);
 
-    // Hold-to-Overcharge Reversal: Red (drains CE while scaling knockback & damage)
+    // Hold-to-Overcharge Reversal: Red (manual release only — never auto-fires!)
     if (this.redCharging) {
       ctx.setPlayerPose('cleave_hold');
-      if (ctx.infiniteCe || ctx.consumeCe(24 * dt)) {
+      if (this.redOvercharge < 1 && (ctx.infiniteCe || ctx.consumeCe(24 * dt))) {
         this.redOvercharge = Math.min(1, this.redOvercharge + dt / 1.45);
-        ctx.audio.updateCleaveHold(this.redOvercharge, dt);
-      } else {
-        this.fireRed(ctx);
       }
-      if (this.redOvercharge >= 1) this.fireRed(ctx);
+      ctx.audio.updateCleaveHold(this.redOvercharge, dt);
+      ctx.addTrauma(0.05 * dt + this.redOvercharge * 0.06 * dt);
     }
 
-    // Hold-to-Overcharge Hollow Purple (drains 34 CE/sec -> up to 200% Hollow Purple!)
+    // Hold-to-Overcharge Hollow Purple (manual release only — never auto-fires!)
     if (this.purpleCharging) {
       ctx.setPlayerPose('world_chant');
-      if (ctx.infiniteCe || ctx.consumeCe(34 * dt)) {
+      if (this.purpleOvercharge < 1 && (ctx.infiniteCe || ctx.consumeCe(34 * dt))) {
         this.purpleOvercharge = Math.min(1, this.purpleOvercharge + dt / 1.5);
-        ctx.vfx.updateWorldSlashTelegraph(true, ctx.castOrigin, ctx.aimDirection, this.purpleOvercharge, 0xc084fc);
-      } else {
-        this.fireHollowPurple(ctx);
       }
-      if (this.purpleOvercharge >= 1) this.fireHollowPurple(ctx);
+      ctx.vfx.updateWorldSlashTelegraph(true, ctx.castOrigin, ctx.aimDirection, this.purpleOvercharge, 0xc084fc);
+      ctx.addTrauma(0.06 * dt + this.purpleOvercharge * 0.08 * dt);
     } else {
       ctx.vfx.updateWorldSlashTelegraph(false, ctx.castOrigin, ctx.aimDirection, 0);
     }

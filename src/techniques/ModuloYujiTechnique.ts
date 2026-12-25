@@ -233,26 +233,22 @@ export class ModuloYujiTechnique implements CursedTechnique {
       ctx.vfx.updateCleaveGrid(false, null, 0, ctx.castOrigin, false);
     }
 
-    // Hold-to-Overcharge Piercing Blood
+    // Hold-to-Overcharge Piercing Blood (manual release only — never auto-fires!)
     if (this.bloodCharging) {
       ctx.setPlayerPose('fire_charge');
-      if (ctx.infiniteCe || ctx.consumeCe(26 * dt)) {
+      if (this.bloodOvercharge < 1 && (ctx.infiniteCe || ctx.consumeCe(26 * dt))) {
         this.bloodOvercharge = Math.min(1, this.bloodOvercharge + dt / 1.4);
-      } else {
-        this.firePiercingBlood(ctx);
       }
-      if (this.bloodOvercharge >= 1) this.firePiercingBlood(ctx);
+      ctx.addTrauma(0.05 * dt + this.bloodOvercharge * 0.06 * dt);
     }
 
-    // Hold-to-Overcharge Black Flash At Will
+    // Hold-to-Overcharge Black Flash At Will (manual release only — never auto-fires!)
     if (this.bfCharging) {
       ctx.setPlayerPose('world_chant');
-      if (ctx.infiniteCe || ctx.consumeCe(28 * dt)) {
+      if (this.bfOvercharge < 1 && (ctx.infiniteCe || ctx.consumeCe(28 * dt))) {
         this.bfOvercharge = Math.min(1, this.bfOvercharge + dt / 1.2);
-      } else {
-        this.executeBlackFlashAtWill(ctx);
       }
-      if (this.bfOvercharge >= 1) this.executeBlackFlashAtWill(ctx);
+      ctx.addTrauma(0.06 * dt + this.bfOvercharge * 0.08 * dt);
     }
 
     if (this.primaryHeld && !this.activeCleaveTarget && !this.bloodCharging && !this.bfCharging && this.punchCooldown <= 0) {

@@ -177,40 +177,52 @@ export class CameraController {
     }
   }
 
+  public aimAssistMode: 'off' | 'subtle' | 'assist' = 'subtle';
+
   /**
-   * Subtle soft aim-assist (NOT full aimbot): within a narrow 4.5° cone (2° desktop),
-   * nudges the aim vector only 35% toward the target center so real aiming still matters.
+   * Configurable soft aim-assist (NOT full aimbot):
+   * - 'off': pure manual aim
+   * - 'subtle': narrow 4.5° cone (2° desktop) blending 35% (18% desktop)
+   * - 'assist': slightly wider 6.5° cone blending 48% for comfortable mobile play
    */
-  public getAimData(targets: CombatTarget[], softAssist: boolean): AimData {
+  public getAimData(targets: CombatTarget[], isTouch: boolean): AimData {
     const origin = this.camera.position.clone();
     this.camera.getWorldDirection(this.aimDir).normalize();
 
     let bestDist = 44;
     let bestTargetPoint: THREE.Vector3 | null = null;
-    let bestScore = softAssist ? Math.cos((4.5 * Math.PI) / 180) : Math.cos((2.0 * Math.PI) / 180);
 
-    for (const t of targets) {
-      if (!t.isAlive) continue;
-      this.tempVec.set(t.position.x, t.position.y + t.height * 0.54, t.position.z);
-      const toTarget = this.tempVec.sub(origin);
-      const dist = toTarget.length();
-      if (dist < 1.2 || dist > 48) continue;
-      toTarget.divideScalar(dist);
-      const dot = toTarget.dot(this.aimDir);
-      const adjustedDot = t.isPillar ? dot - 0.015 : dot;
-      if (adjustedDot > bestScore) {
-        bestScore = adjustedDot;
-        bestDist = dist;
-        bestTargetPoint = new THREE.Vector3(t.position.x, t.position.y + t.height * 0.54, t.position.z);
+    if (this.aimAssistMode !== 'off') {
+      const coneDeg =
+        this.aimAssistMode === 'assist' ? (isTouch ? 6.5 : 3.5) : isTouch ? 4.5 : 2.0;
+      let bestScore = Math.cos((coneDeg * Math.PI) / 180);
+
+      for (const t of targets) {
+        if (!t.isAlive) continue;
+        this.tempVec.set(t.position.x, t.position.y + t.height * 0.54, t.position.z);
+        const toTarget = this.tempVec.sub(origin);
+        const dist = toTarget.length();
+        if (dist < 1.2 || dist > 48) continue;
+        toTarget.divideScalar(dist);
+        const dot = toTarget.dot(this.aimDir);
+        const adjustedDot = t.isPillar ? dot - 0.015 : dot;
+        if (adjustedDot > bestScore) {
+          bestScore = adjustedDot;
+          bestDist = dist;
+          bestTargetPoint = new THREE.Vector3(t.position.x, t.position.y + t.height * 0.54, t.position.z);
+        }
+      }
+
+      if (bestTargetPoint) {
+        const toTargetDir = bestTargetPoint.clone().sub(origin).normalize();
+        const blend =
+          this.aimAssistMode === 'assist' ? (isTouch ? 0.48 : 0.28) : isTouch ? 0.35 : 0.18;
+        this.aimDir.lerp(toTargetDir, blend).normalize();
+        this.aimPoint.copy(origin).addScaledVector(this.aimDir, bestDist);
       }
     }
 
-    if (bestTargetPoint) {
-      const toTargetDir = bestTargetPoint.clone().sub(origin).normalize();
-      const blend = softAssist ? 0.35 : 0.18;
-      this.aimDir.lerp(toTargetDir, blend).normalize();
-      this.aimPoint.copy(origin).addScaledVector(this.aimDir, bestDist);
-    } else {
+    if (!bestTargetPoint) {
       this.aimPoint.copy(origin).addScaledVector(this.aimDir, bestDist);
       if (this.aimPoint.y < 0.4) this.aimPoint.y = 0.4;
     }

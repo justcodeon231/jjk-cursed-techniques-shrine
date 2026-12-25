@@ -1,5 +1,14 @@
 import * as THREE from 'three';
 import type { CombatTarget, TechniqueVfxHooks } from '../techniques/CursedTechnique';
+import {
+  createCursedSwarmSpiritMesh,
+  createDivineDogMesh,
+  createMahoragaRig,
+  createMaxElephantMesh,
+  createNueMesh,
+  createRainbowDragonMesh,
+  createUzumakiVortexMesh,
+} from './ShikigamiMeshes';
 
 interface Particle {
   mesh: THREE.Mesh;
@@ -31,13 +40,33 @@ interface SlashScar {
   maxLife: number;
 }
 
+interface AnimatedShikigami {
+  group: THREE.Group;
+  life: number;
+  maxLife: number;
+  updateFn: (t: number, dt: number) => void;
+}
+
+interface ThermobaricEffect {
+  group: THREE.Group;
+  implodeRing: THREE.Mesh;
+  corePillar: THREE.Mesh;
+  outerPillar: THREE.Mesh;
+  crownRing: THREE.Mesh;
+  blastWave: THREE.Mesh;
+  craterMesh: THREE.Mesh;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
 /**
- * Manages all 3D visual effects for Sukuna's Shrine:
- * - Tapered glowing crescent Dismantle projectiles
- * - Dynamic crimson Cleave spiderweb / grid cage during touch & hold
- * - Diced shatter debris shards with gravity & bounce
- * - Malevolent Shrine 3D pagoda/skull monument & open-barrier ground sigil
- * - Slash scars, impact flash, Domain banner, and projected floating damage numbers
+ * Manages all 3D visual effects:
+ * - Tapered glowing crescent Dismantle projectiles & Cleave grid cage
+ * - Swirling Malevolent Shrine pulverized dust cloud & 3-stage Thermobaric Furnace detonation
+ * - Simple Domain glowing cyan perimeter ring & auto-counter draw-slashes
+ * - Custom 3D Shikigami & Cursed Spirit models for Megumi & Geto
+ * - Diced shatter shards, slash scars, impact flash, Domain banner, and damage popups
  */
 export class VfxManager implements TechniqueVfxHooks {
   private readonly slashGeo: THREE.BufferGeometry;
@@ -50,6 +79,8 @@ export class VfxManager implements TechniqueVfxHooks {
   private readonly popups: FloatingPopup[] = [];
   private readonly transientSlashes: TransientSlash[] = [];
   private readonly scars: SlashScar[] = [];
+  private readonly animatedShikigamis: AnimatedShikigami[] = [];
+  private readonly thermobarics: ThermobaricEffect[] = [];
 
   private readonly cleaveGroup = new THREE.Group();
   private readonly cleaveLines: THREE.LineSegments;
@@ -62,6 +93,18 @@ export class VfxManager implements TechniqueVfxHooks {
   private readonly shrineGroup = new THREE.Group();
   private readonly shrineRing: THREE.Mesh;
   private shrineTargetY = 0;
+
+  // Malevolent Shrine Swirling Explosive Cursed Dust Cloud
+  private readonly dustCloudGroup = new THREE.Group();
+  private readonly dustPoints: THREE.Points;
+  private readonly dustMat: THREE.PointsMaterial;
+  private readonly dustVortexRing: THREE.Mesh;
+  private readonly dustVortexMat: THREE.MeshBasicMaterial;
+
+  // New Shadow Style: Simple Domain Barrier Ring
+  private readonly simpleDomainGroup = new THREE.Group();
+  private readonly simpleDomainOuter: THREE.Mesh;
+  private readonly simpleDomainInner: THREE.Mesh;
 
   private readonly worldLabelsEl: HTMLElement | null;
   private readonly impactFlashEl: HTMLElement | null;
@@ -84,6 +127,73 @@ export class VfxManager implements TechniqueVfxHooks {
 
     this.slashGeo = this.buildCrescentGeometry(2.3, 0.42, 16);
     this.slashCoreGeo = this.buildCrescentGeometry(2.15, 0.14, 16);
+
+    // Swirling Explosive Cursed Dust Cloud for Sukuna's Malevolent Shrine
+    const dustCount = 320;
+    const dustPos = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 2 + Math.sqrt(Math.random()) * 24;
+      dustPos[i * 3] = Math.cos(a) * r;
+      dustPos[i * 3 + 1] = 0.5 + Math.random() * 11;
+      dustPos[i * 3 + 2] = Math.sin(a) * r;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    this.dustMat = new THREE.PointsMaterial({
+      color: 0xff6b35,
+      size: 0.46,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.dustPoints = new THREE.Points(dustGeo, this.dustMat);
+    this.dustVortexMat = new THREE.MeshBasicMaterial({
+      color: 0xd9481e,
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.dustVortexRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(24.5, 25.5, 6.5, 32, 1, true),
+      this.dustVortexMat,
+    );
+    this.dustVortexRing.position.y = 3.25;
+    this.dustCloudGroup.add(this.dustPoints, this.dustVortexRing);
+    this.dustCloudGroup.visible = false;
+    this.scene.add(this.dustCloudGroup);
+
+    // New Shadow Style: Simple Domain Barrier Ring (6.2m radius)
+    this.simpleDomainOuter = new THREE.Mesh(
+      new THREE.RingGeometry(5.95, 6.28, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.simpleDomainOuter.rotation.x = -Math.PI / 2;
+    this.simpleDomainInner = new THREE.Mesh(
+      new THREE.RingGeometry(4.4, 4.55, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.simpleDomainInner.rotation.x = -Math.PI / 2;
+    this.simpleDomainGroup.add(this.simpleDomainOuter, this.simpleDomainInner);
+    this.simpleDomainGroup.visible = false;
+    this.scene.add(this.simpleDomainGroup);
 
     // World Cutting Slash spatial-rift telegraph beam
     this.worldTelegraphMat = new THREE.MeshBasicMaterial({
@@ -862,11 +972,388 @@ export class VfxManager implements TechniqueVfxHooks {
     this.chantBannerEl.classList.add('show');
   }
 
+  public updateDomainDustCloud(
+    active: boolean,
+    center: THREE.Vector3,
+    radius: number,
+    intensity: number,
+  ): void {
+    if (!active || intensity <= 0.02) {
+      this.dustCloudGroup.visible = false;
+      return;
+    }
+    this.dustCloudGroup.visible = true;
+    this.dustCloudGroup.position.set(center.x, 0, center.z);
+    const scale = radius / 26;
+    this.dustCloudGroup.scale.set(scale, 1, scale);
+    this.dustCloudGroup.rotation.y += 0.018 + intensity * 0.025;
+    this.dustMat.opacity = 0.25 + intensity * 0.65;
+    this.dustMat.size = 0.36 + intensity * 0.34;
+    this.dustMat.color.setHex(intensity >= 0.75 ? 0xff9f45 : 0xd9542b);
+    this.dustVortexMat.opacity = 0.06 + intensity * 0.16;
+  }
+
+  public spawnThermobaricDetonation(center: THREE.Vector3, radius: number): void {
+    const group = new THREE.Group();
+    group.position.set(center.x, 0.06, center.z);
+
+    // Stage 1: Vacuum implosion ring sucking oxygen inward
+    const implodeRing = new THREE.Mesh(
+      new THREE.RingGeometry(radius * 0.85, radius * 1.05, 40),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd580,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    implodeRing.rotation.x = -Math.PI / 2;
+    implodeRing.position.y = 1.2;
+
+    // Stage 2: Colossal 68m Towering Incandescent Flame Pillar (inner white-gold + outer crimson-orange)
+    const corePillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.32, radius * 0.48, 68, 20, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xfff8dc,
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    corePillar.position.y = 34;
+
+    const outerPillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.62, radius * 0.86, 66, 22, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xff5a1f,
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    outerPillar.position.y = 33;
+
+    // Towering mushroom fire crown at the top of the pillar
+    const crownRing = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 0.72, radius * 0.22, 12, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xff7b24,
+        transparent: true,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    crownRing.rotation.x = Math.PI / 2;
+    crownRing.position.y = 44;
+
+    // Stage 3: Ground-level Overpressure Shockwave Ring + Scorched Crater Decal
+    const blastWave = new THREE.Mesh(
+      new THREE.RingGeometry(0.65, 1.0, 44),
+      new THREE.MeshBasicMaterial({
+        color: 0xffa042,
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    blastWave.rotation.x = -Math.PI / 2;
+    blastWave.position.y = 0.28;
+
+    const craterMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(radius * 0.92, 36),
+      new THREE.MeshBasicMaterial({
+        color: 0x1c0805,
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+      }),
+    );
+    craterMesh.rotation.x = -Math.PI / 2;
+    craterMesh.position.y = 0.04;
+
+    group.add(implodeRing, corePillar, outerPillar, crownRing, blastWave, craterMesh);
+    this.scene.add(group);
+    this.thermobarics.push({
+      group,
+      implodeRing,
+      corePillar,
+      outerPillar,
+      crownRing,
+      blastWave,
+      craterMesh,
+      radius,
+      life: 0,
+      maxLife: 2.35,
+    });
+
+    this.spawnHitSparks(center.clone().add(new THREE.Vector3(0, 2, 0)), 0xff6a1a, 42);
+    this.spawnHitSparks(center.clone().add(new THREE.Vector3(0, 6, 0)), 0xfff0b3, 24);
+  }
+
+  public updateSimpleDomainRing(active: boolean, pos: THREE.Vector3, radius = 6.2): void {
+    if (!active) {
+      this.simpleDomainGroup.visible = false;
+      return;
+    }
+    this.simpleDomainGroup.visible = true;
+    this.simpleDomainGroup.position.set(pos.x, Math.max(0.08, pos.y + 0.08), pos.z);
+    const scale = radius / 6.2;
+    this.simpleDomainGroup.scale.set(scale, 1, scale);
+    this.simpleDomainOuter.rotation.z += 0.025;
+    this.simpleDomainInner.rotation.z -= 0.04;
+  }
+
+  public spawnSimpleDomainCounterSlash(origin: THREE.Vector3, targetPos: THREE.Vector3): void {
+    const mid = origin.clone().lerp(targetPos, 0.55);
+    mid.y = Math.max(1.1, targetPos.y + 1.0);
+    const dir = targetPos.clone().sub(origin).normalize();
+    this.spawnEnergyBeam(origin.clone().add(new THREE.Vector3(0, 1.2, 0)), dir, origin.distanceTo(targetPos) + 1.2, 0.32, 0x38bdf8, 0xffffff, 0.16);
+    this.spawnHitSparks(mid, 0x7dd3fc, 14);
+  }
+
+  public spawnDivineDogLunge(origin: THREE.Vector3, direction: THREE.Vector3, distance: number): void {
+    const dog = createDivineDogMesh();
+    const start = origin.clone();
+    const dir = direction.clone().normalize();
+    dog.position.copy(start);
+    dog.lookAt(start.clone().add(dir));
+    this.scene.add(dog);
+    this.animatedShikigamis.push({
+      group: dog,
+      life: 0,
+      maxLife: 0.36,
+      updateFn: (t) => {
+        const ease = 1 - Math.pow(1 - t, 2);
+        dog.position.copy(start).addScaledVector(dir, distance * ease);
+        dog.position.y = Math.max(0.55, start.y + Math.sin(t * Math.PI) * 0.75);
+        const s = t > 0.78 ? 1 - (t - 0.78) / 0.22 : 1;
+        dog.scale.setScalar(Math.max(0.05, s));
+      },
+    });
+  }
+
+  public spawnMaxElephantManifest(origin: THREE.Vector3, direction: THREE.Vector3, scale: number): void {
+    const elephant = createMaxElephantMesh();
+    const dir = direction.clone().normalize();
+    const basePos = origin.clone().add(new THREE.Vector3(0, 2.2, 0)).addScaledVector(dir, 1.5);
+    elephant.position.copy(basePos);
+    elephant.lookAt(basePos.clone().add(dir));
+    elephant.scale.setScalar(0.85 * scale);
+    this.scene.add(elephant);
+    this.animatedShikigamis.push({
+      group: elephant,
+      life: 0,
+      maxLife: 0.72,
+      updateFn: (t) => {
+        elephant.position.y = basePos.y + Math.sin(t * Math.PI) * 0.45;
+        const fade = t > 0.7 ? 1 - (t - 0.7) / 0.3 : Math.min(1, t * 5);
+        elephant.scale.setScalar(Math.max(0.05, 0.85 * scale * fade));
+      },
+    });
+  }
+
+  public spawnNueSwoop(strikePos: THREE.Vector3, scale: number): void {
+    const nue = createNueMesh();
+    const startY = strikePos.y + 11;
+    nue.position.set(strikePos.x, startY, strikePos.z);
+    nue.scale.setScalar(1.1 * scale);
+    this.scene.add(nue);
+    this.animatedShikigamis.push({
+      group: nue,
+      life: 0,
+      maxLife: 0.65,
+      updateFn: (t) => {
+        nue.position.y = startY - Math.sin(t * Math.PI) * 4.5;
+        nue.rotation.y += 0.08;
+        const s = t > 0.72 ? 1 - (t - 0.72) / 0.28 : 1;
+        nue.scale.setScalar(Math.max(0.05, 1.1 * scale * s));
+      },
+    });
+  }
+
+  public spawnMahoragaRig(
+    origin: THREE.Vector3,
+  ): { update(pos: THREE.Vector3, facingYaw: number, dt: number, swinging: boolean): void; remove(): void } {
+    const rig = createMahoragaRig(this.scene, origin);
+    return {
+      update: (pos, yaw, dt, swinging) => rig.update(pos, yaw, dt, swinging),
+      remove: () => rig.remove(this.scene),
+    };
+  }
+
+  public spawnCursedSwarmSpirit(
+    origin: THREE.Vector3,
+  ): { id: number; update(pos: THREE.Vector3, dir?: THREE.Vector3): void; remove(): void } {
+    const id = this.nextSlashId++;
+    const spirit = createCursedSwarmSpiritMesh();
+    spirit.position.copy(origin);
+    this.scene.add(spirit);
+    return {
+      id,
+      update: (pos: THREE.Vector3, dir?: THREE.Vector3) => {
+        spirit.position.copy(pos);
+        if (dir && dir.lengthSq() > 0.001) {
+          spirit.lookAt(pos.clone().add(dir));
+        }
+        spirit.rotation.z += 0.14;
+      },
+      remove: () => {
+        this.scene.remove(spirit);
+        spirit.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.geometry.dispose();
+            if (Array.isArray(obj.material)) {
+              for (const m of obj.material) m.dispose();
+            } else {
+              obj.material.dispose();
+            }
+          }
+        });
+      },
+    };
+  }
+
+  public spawnRainbowDragonSweep(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    length: number,
+    scale: number,
+  ): void {
+    const dragon = createRainbowDragonMesh(Math.min(22, length * 0.55));
+    const dir = direction.clone().normalize();
+    const start = origin.clone();
+    dragon.position.copy(start);
+    dragon.lookAt(start.clone().add(dir));
+    dragon.scale.setScalar(0.95 * scale);
+    this.scene.add(dragon);
+    this.animatedShikigamis.push({
+      group: dragon,
+      life: 0,
+      maxLife: 0.62,
+      updateFn: (t) => {
+        dragon.position.copy(start).addScaledVector(dir, length * 0.65 * t);
+        dragon.rotation.z = Math.sin(t * Math.PI * 4) * 0.22;
+        const s = t > 0.75 ? 1 - (t - 0.75) / 0.25 : 1;
+        dragon.scale.setScalar(Math.max(0.05, 0.95 * scale * s));
+      },
+    });
+  }
+
+  public spawnUzumakiVortex(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    radius: number,
+    length: number,
+  ): void {
+    const vortex = createUzumakiVortexMesh(Math.max(1.2, radius * 0.42));
+    const dir = direction.clone().normalize();
+    const start = origin.clone().addScaledVector(dir, 2.2);
+    vortex.position.copy(start);
+    vortex.lookAt(start.clone().add(dir));
+    this.scene.add(vortex);
+    this.animatedShikigamis.push({
+      group: vortex,
+      life: 0,
+      maxLife: 0.72,
+      updateFn: (t, dt) => {
+        vortex.position.copy(start).addScaledVector(dir, Math.min(18, length * 0.35) * t);
+        vortex.rotation.z += dt * 11;
+        const s = t < 0.2 ? 0.5 + t * 2.5 : t > 0.7 ? 1 - (t - 0.7) / 0.3 : 1;
+        vortex.scale.setScalar(Math.max(0.05, s));
+      },
+    });
+  }
+
   public update(dt: number, camera: THREE.PerspectiveCamera, width: number, height: number): void {
     if (this.impactFlashTimer > 0) {
       this.impactFlashTimer -= dt;
       if (this.impactFlashTimer <= 0) {
         this.impactFlashEl?.classList.remove('active');
+      }
+    }
+
+    // Update animated 3-stage Thermobaric Shrine Detonations
+    for (let i = this.thermobarics.length - 1; i >= 0; i--) {
+      const tb = this.thermobarics[i];
+      tb.life += dt;
+      const t = tb.life;
+      const implodeMat = tb.implodeRing.material as THREE.MeshBasicMaterial;
+      const coreMat = tb.corePillar.material as THREE.MeshBasicMaterial;
+      const outerMat = tb.outerPillar.material as THREE.MeshBasicMaterial;
+      const crownMat = tb.crownRing.material as THREE.MeshBasicMaterial;
+      const waveMat = tb.blastWave.material as THREE.MeshBasicMaterial;
+      const craterMat = tb.craterMesh.material as THREE.MeshBasicMaterial;
+
+      if (t < 0.35) {
+        // Stage 1: Vacuum Implosion sucking dust & oxygen inward
+        const p = t / 0.35;
+        const s = Math.max(0.08, 1 - p * 0.92);
+        tb.implodeRing.scale.setScalar(s);
+        implodeMat.opacity = 0.9 * (1 - p * 0.35);
+      } else {
+        implodeMat.opacity = 0;
+        // Stage 2: Colossal 68m Towering Incandescent Flame Pillar
+        const pillarT = Math.min(1, (t - 0.35) / 1.55);
+        const rise = Math.min(1, (t - 0.35) / 0.22);
+        const fade = Math.max(0, 1 - Math.pow(pillarT, 1.5));
+        tb.corePillar.scale.set(0.6 + rise * 0.55, 0.1 + rise * 0.9, 0.6 + rise * 0.55);
+        tb.outerPillar.scale.set(0.5 + rise * 0.65, 0.1 + rise * 0.9, 0.5 + rise * 0.65);
+        tb.outerPillar.rotation.y += dt * 3.5;
+        coreMat.opacity = 0.94 * fade;
+        outerMat.opacity = 0.82 * fade;
+
+        // Mushroom Fire Crown expanding at top
+        tb.crownRing.scale.setScalar(0.4 + pillarT * 1.35);
+        tb.crownRing.position.y = 32 + pillarT * 24;
+        crownMat.opacity = 0.78 * fade;
+
+        // Stage 3: Ground Overpressure Shockwave & Scorched Crater
+        const waveT = Math.min(1, (t - 0.35) / 0.95);
+        tb.blastWave.scale.setScalar(1 + waveT * (tb.radius * 1.25));
+        waveMat.opacity = Math.max(0, 0.92 * (1 - waveT));
+        craterMat.opacity = Math.max(0, 0.68 * (1 - Math.max(0, (t - 1.2) / 1.15)));
+      }
+
+      if (tb.life >= tb.maxLife) {
+        this.scene.remove(tb.group);
+        tb.group.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.geometry.dispose();
+            (obj.material as THREE.Material).dispose();
+          }
+        });
+        this.thermobarics.splice(i, 1);
+      }
+    }
+
+    // Update animated 3D Shikigami & Cursed Spirit manifestations
+    for (let i = this.animatedShikigamis.length - 1; i >= 0; i--) {
+      const s = this.animatedShikigamis[i];
+      s.life += dt;
+      const t = Math.min(1, s.life / s.maxLife);
+      s.updateFn(t, dt);
+      if (s.life >= s.maxLife) {
+        this.scene.remove(s.group);
+        s.group.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.geometry.dispose();
+            if (Array.isArray(obj.material)) {
+              for (const m of obj.material) m.dispose();
+            } else {
+              obj.material.dispose();
+            }
+          }
+        });
+        this.animatedShikigamis.splice(i, 1);
       }
     }
 
@@ -969,6 +1456,14 @@ export class VfxManager implements TechniqueVfxHooks {
       this.scene.remove(s.mesh);
     }
     this.scars.length = 0;
+    for (const s of this.animatedShikigamis) {
+      this.scene.remove(s.group);
+    }
+    this.animatedShikigamis.length = 0;
+    for (const tb of this.thermobarics) {
+      this.scene.remove(tb.group);
+    }
+    this.thermobarics.length = 0;
     for (const pop of this.popups) {
       pop.el.remove();
     }
@@ -976,6 +1471,8 @@ export class VfxManager implements TechniqueVfxHooks {
     this.cleaveGroup.visible = false;
     this.shrineGroup.visible = false;
     this.shrineRing.visible = false;
+    this.dustCloudGroup.visible = false;
+    this.simpleDomainGroup.visible = false;
     this.domainVignetteEl?.classList.remove('active');
     this.domainBannerEl?.classList.remove('show');
     this.impactFlashEl?.classList.remove('active');

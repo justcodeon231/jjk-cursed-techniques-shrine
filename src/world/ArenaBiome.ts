@@ -264,9 +264,99 @@ export class DestructibleProp implements CombatTarget {
   }
 }
 
+export type SolarSpeedMode = 'paused' | 'normal' | 'fast';
+export type TimePreset = 'dawn' | 'day' | 'sunset' | 'night';
+
+export interface CitySolarState {
+  timeOfDay: number;
+  sunDir: THREE.Vector3;
+  moonDir: THREE.Vector3;
+  nightFactor: number;
+  skyColor: THREE.Color;
+  fogColor: THREE.Color;
+  fogDensity: number;
+  hemiSky: THREE.Color;
+  hemiGround: THREE.Color;
+  hemiIntensity: number;
+  dirColor: THREE.Color;
+  dirIntensity: number;
+  rimIntensity: number;
+  label: string;
+}
+
+const SOLAR_KEYS = [
+  { t: 0.0, sky: 0x060812, fog: 0x090b16, hemiSky: 0x3b4970, hemiGnd: 0x110a14, dir: 0xb8d4ff, dirInt: 0.9, hemiInt: 0.72, fogDen: 0.0155 },
+  { t: 0.2, sky: 0x1a152a, fog: 0x2a1c2e, hemiSky: 0x70516e, hemiGnd: 0x1e1418, dir: 0xffa06b, dirInt: 0.95, hemiInt: 0.82, fogDen: 0.014 },
+  { t: 0.27, sky: 0x6e4756, fog: 0xc97b58, hemiSky: 0xffbfa0, hemiGnd: 0x382824, dir: 0xffb366, dirInt: 1.45, hemiInt: 1.05, fogDen: 0.012 },
+  { t: 0.36, sky: 0x5c96cf, fog: 0x9fc4e6, hemiSky: 0xcce6ff, hemiGnd: 0x3a404c, dir: 0xfff6e5, dirInt: 1.9, hemiInt: 1.25, fogDen: 0.0095 },
+  { t: 0.5, sky: 0x4c8dd4, fog: 0x99c2e8, hemiSky: 0xd8eeff, hemiGnd: 0x404552, dir: 0xffffff, dirInt: 2.05, hemiInt: 1.32, fogDen: 0.009 },
+  { t: 0.67, sky: 0x5b89be, fog: 0xa8bcd4, hemiSky: 0xd4e2f5, hemiGnd: 0x3a3b45, dir: 0xffe4bd, dirInt: 1.75, hemiInt: 1.18, fogDen: 0.0105 },
+  { t: 0.76, sky: 0x6b2c32, fog: 0xd16138, hemiSky: 0xff9a6c, hemiGnd: 0x30171a, dir: 0xff7538, dirInt: 1.45, hemiInt: 0.98, fogDen: 0.0125 },
+  { t: 0.84, sky: 0x181326, fog: 0x211426, hemiSky: 0x5c4268, hemiGnd: 0x170e18, dir: 0xaecbff, dirInt: 0.9, hemiInt: 0.78, fogDen: 0.0145 },
+  { t: 1.0, sky: 0x060812, fog: 0x090b16, hemiSky: 0x3b4970, hemiGnd: 0x110a14, dir: 0xb8d4ff, dirInt: 0.9, hemiInt: 0.72, fogDen: 0.0155 },
+];
+
+export function sampleCitySolarState(rawTime: number): CitySolarState {
+  const timeOfDay = ((rawTime % 1) + 1) % 1;
+  let k0 = SOLAR_KEYS[0];
+  let k1 = SOLAR_KEYS[1];
+  for (let i = 0; i < SOLAR_KEYS.length - 1; i++) {
+    if (timeOfDay >= SOLAR_KEYS[i].t && timeOfDay <= SOLAR_KEYS[i + 1].t) {
+      k0 = SOLAR_KEYS[i];
+      k1 = SOLAR_KEYS[i + 1];
+      break;
+    }
+  }
+  const span = Math.max(0.0001, k1.t - k0.t);
+  const alpha = Math.max(0, Math.min(1, (timeOfDay - k0.t) / span));
+
+  const elev = (timeOfDay - 0.25) * Math.PI * 2;
+  const sunDir = new THREE.Vector3(Math.cos(elev), Math.sin(elev), 0.32).normalize();
+  const moonDir = new THREE.Vector3(-Math.cos(elev), -Math.sin(elev), -0.32).normalize();
+
+  // nightFactor: 0 at bright midday, 1 at midnight
+  const nightFactor = Math.max(0, Math.min(1, 1 - (sunDir.y + 0.18) / 0.58));
+
+  const skyColor = new THREE.Color(k0.sky).lerp(new THREE.Color(k1.sky), alpha);
+  const fogColor = new THREE.Color(k0.fog).lerp(new THREE.Color(k1.fog), alpha);
+  const hemiSky = new THREE.Color(k0.hemiSky).lerp(new THREE.Color(k1.hemiSky), alpha);
+  const hemiGround = new THREE.Color(k0.hemiGnd).lerp(new THREE.Color(k1.hemiGnd), alpha);
+  const dirColor = new THREE.Color(k0.dir).lerp(new THREE.Color(k1.dir), alpha);
+  const dirIntensity = k0.dirInt + (k1.dirInt - k0.dirInt) * alpha;
+  const hemiIntensity = k0.hemiInt + (k1.hemiInt - k0.hemiInt) * alpha;
+  const fogDensity = k0.fogDen + (k1.fogDen - k0.fogDen) * alpha;
+
+  const label =
+    timeOfDay >= 0.21 && timeOfDay < 0.33
+      ? 'DAWN'
+      : timeOfDay >= 0.33 && timeOfDay < 0.69
+        ? 'DAY'
+        : timeOfDay >= 0.69 && timeOfDay < 0.83
+          ? 'SUNSET'
+          : 'NIGHT';
+
+  return {
+    timeOfDay,
+    sunDir,
+    moonDir,
+    nightFactor,
+    skyColor,
+    fogColor,
+    fogDensity,
+    hemiSky,
+    hemiGround,
+    hemiIntensity,
+    dirColor,
+    dirIntensity,
+    rimIntensity: 0.18 + nightFactor * 0.42,
+    label,
+  };
+}
+
 /**
  * Multi-biome 3D Arena Manager supporting:
- * - Moonlit Cursed Forest (default)
+ * - Endless City with dynamic Day–Night Solar Cycle (default)
+ * - Moonlit Cursed Forest
  * - Golden Dusk Savanna
  * - Shibuya Night
  */
@@ -279,6 +369,17 @@ export class ArenaManager {
   private readonly root = new THREE.Group();
   private ambientMotes: THREE.Points | null = null;
   private moteTime = 0;
+
+  // Dynamic City Day–Night Solar Cycle
+  private timeOfDay = 0.24; // Starts at Golden Dawn so the sun visibly rises over the skyline!
+  private solarSpeed: SolarSpeedMode = 'normal';
+  private currentFogHex = ARENA_METAS.cityscape.baseFogHex;
+  private cityHemi: THREE.HemisphereLight | null = null;
+  private cityKeyLight: THREE.DirectionalLight | null = null;
+  private cityRimLight: THREE.DirectionalLight | null = null;
+  private skyOrbGroup: THREE.Group | null = null;
+  private sunMesh: THREE.Group | null = null;
+  private moonMesh: THREE.Group | null = null;
 
   constructor(private readonly scene: THREE.Scene, initialArena: ArenaId = 'cityscape') {
     this.scene.add(this.root);
@@ -293,6 +394,43 @@ export class ArenaManager {
     return ARENA_METAS[this.currentArena].isInfinite;
   }
 
+  public getCurrentFogHex(): number {
+    return this.currentFogHex;
+  }
+
+  public getTimeOfDay(): number {
+    return this.timeOfDay;
+  }
+
+  public getTimeLabel(): string {
+    return sampleCitySolarState(this.timeOfDay).label;
+  }
+
+  public getSolarSpeed(): SolarSpeedMode {
+    return this.solarSpeed;
+  }
+
+  public setSolarSpeed(mode: SolarSpeedMode): void {
+    this.solarSpeed = mode;
+  }
+
+  public setTimeOfDay(t: number): void {
+    this.timeOfDay = ((t % 1) + 1) % 1;
+    if (this.currentArena === 'cityscape') {
+      this.applyCitySolarState();
+    }
+  }
+
+  public setTimePreset(preset: TimePreset): void {
+    const map: Record<TimePreset, number> = {
+      dawn: 0.255,
+      day: 0.48,
+      sunset: 0.755,
+      night: 0.02,
+    };
+    this.setTimeOfDay(map[preset]);
+  }
+
   public getActiveProps(): CombatTarget[] {
     if (this.cityscape) return this.cityscape.getActiveProps();
     return this.props;
@@ -300,7 +438,7 @@ export class ArenaManager {
 
   public getSectorLabel(): string | null {
     if (!this.cityscape) return null;
-    return `BLK ${this.cityscape.currentSectorX},${this.cityscape.currentSectorZ}`;
+    return `BLK ${this.cityscape.currentSectorX},${this.cityscape.currentSectorZ} · ${this.getTimeLabel()}`;
   }
 
   public loadArena(arenaId: ArenaId): void {
@@ -308,10 +446,11 @@ export class ArenaManager {
     this.clearCurrent();
 
     const meta = ARENA_METAS[arenaId];
+    this.currentFogHex = meta.baseFogHex;
     this.scene.background = new THREE.Color(meta.baseSkyHex);
     this.scene.fog = new THREE.FogExp2(
       meta.baseFogHex,
-      arenaId === 'savanna' ? 0.0115 : arenaId === 'cityscape' ? 0.016 : 0.0145,
+      arenaId === 'savanna' ? 0.0115 : arenaId === 'cityscape' ? 0.012 : 0.0145,
     );
 
     if (arenaId === 'cityscape') {
@@ -336,21 +475,132 @@ export class ArenaManager {
     }
     this.props = [];
     this.ambientMotes = null;
+    this.cityHemi = null;
+    this.cityKeyLight = null;
+    this.cityRimLight = null;
+    this.skyOrbGroup = null;
+    this.sunMesh = null;
+    this.moonMesh = null;
   }
 
   private buildCityscape(): void {
-    const hemi = new THREE.HemisphereLight(0x4a5980, 0x160a10, 0.84);
-    const moon = new THREE.DirectionalLight(0xcbe0ff, 1.05);
-    moon.position.set(24, 42, 18);
-    moon.castShadow = true;
-    moon.shadow.mapSize.set(1024, 1024);
-    const rim = new THREE.DirectionalLight(0xdc143c, 0.52);
+    const hemi = new THREE.HemisphereLight(0x4a5980, 0x160a10, 0.9);
+    const keyLight = new THREE.DirectionalLight(0xfff1d6, 1.35);
+    keyLight.position.set(28, 36, 18);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    const d = 34;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+
+    const rim = new THREE.DirectionalLight(0xdc143c, 0.42);
     rim.position.set(-22, 14, -24);
-    this.root.add(hemi, moon, rim);
+
+    this.cityHemi = hemi;
+    this.cityKeyLight = keyLight;
+    this.cityRimLight = rim;
+    this.root.add(hemi, keyLight, keyLight.target, rim);
+
+    // Orbiting Sun & Moon Sky Rig
+    const skyRig = new THREE.Group();
+    const sunGroup = new THREE.Group();
+    const sunDisc = new THREE.Mesh(
+      new THREE.SphereGeometry(5.6, 18, 18),
+      new THREE.MeshBasicMaterial({ color: 0xfff3c4, fog: false }),
+    );
+    const sunHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(10.5, 16, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xff8c42,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    sunGroup.add(sunDisc, sunHalo);
+
+    const moonGroup = new THREE.Group();
+    const moonDisc = new THREE.Mesh(
+      new THREE.SphereGeometry(4.0, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xdce8ff, fog: false }),
+    );
+    const moonHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(7.2, 14, 14),
+      new THREE.MeshBasicMaterial({
+        color: 0x6ea8ff,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    moonGroup.add(moonDisc, moonHalo);
+
+    skyRig.add(sunGroup, moonGroup);
+    this.skyOrbGroup = skyRig;
+    this.sunMesh = sunGroup;
+    this.moonMesh = moonGroup;
+    this.root.add(skyRig);
 
     this.cityscape = new InfiniteCityscape(false);
     this.root.add(this.cityscape.root);
     this.addFloatingMotes(0xff4765, 65);
+    this.applyCitySolarState();
+  }
+
+  private applyCitySolarState(playerPos?: THREE.Vector3): void {
+    const solar = sampleCitySolarState(this.timeOfDay);
+    this.currentFogHex = solar.fogColor.getHex();
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(solar.skyColor);
+    } else {
+      this.scene.background = solar.skyColor.clone();
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(solar.fogColor);
+      this.scene.fog.density = solar.fogDensity;
+    }
+
+    if (this.cityHemi) {
+      this.cityHemi.color.copy(solar.hemiSky);
+      this.cityHemi.groundColor.copy(solar.hemiGround);
+      this.cityHemi.intensity = solar.hemiIntensity;
+    }
+
+    const px = playerPos?.x ?? 0;
+    const pz = playerPos?.z ?? 0;
+    if (this.skyOrbGroup && this.sunMesh && this.moonMesh) {
+      this.skyOrbGroup.position.set(px, 0, pz);
+      const orbitDist = 96;
+      this.sunMesh.position.copy(solar.sunDir).multiplyScalar(orbitDist);
+      this.sunMesh.visible = solar.sunDir.y > -0.18;
+      this.moonMesh.position.copy(solar.moonDir).multiplyScalar(orbitDist);
+      this.moonMesh.visible = solar.moonDir.y > -0.18;
+    }
+
+    if (this.cityKeyLight) {
+      const activeDir = solar.sunDir.y >= -0.05 ? solar.sunDir : solar.moonDir;
+      this.cityKeyLight.position.set(
+        px + activeDir.x * 42,
+        Math.max(8, activeDir.y * 54),
+        pz + activeDir.z * 42,
+      );
+      this.cityKeyLight.target.position.set(px, 0, pz);
+      this.cityKeyLight.target.updateMatrixWorld();
+      this.cityKeyLight.color.copy(solar.dirColor);
+      this.cityKeyLight.intensity = solar.dirIntensity;
+    }
+
+    if (this.cityRimLight) {
+      this.cityRimLight.intensity = solar.rimIntensity;
+    }
+
+    this.cityscape?.setDaylightFactor(solar.nightFactor);
   }
 
   private makeGroundTexture(kind: ArenaId): THREE.CanvasTexture {
@@ -678,6 +928,11 @@ export class ArenaManager {
   public update(dt: number, playerPos?: THREE.Vector3): void {
     if (this.cityscape && playerPos) {
       this.cityscape.update(dt, playerPos);
+      const speedRate = this.solarSpeed === 'fast' ? 1 / 32 : this.solarSpeed === 'normal' ? 1 / 120 : 0;
+      if (speedRate > 0) {
+        this.timeOfDay = (this.timeOfDay + dt * speedRate) % 1;
+      }
+      this.applyCitySolarState(playerPos);
     } else {
       for (const p of this.props) p.update(dt);
     }

@@ -8,7 +8,7 @@ export interface InputSnapshot {
   primaryHeld: boolean;
   secondaryHeld: boolean;
   fireHeld: boolean;
-  worldPressed: boolean;
+  worldHeld: boolean;
   dashPressed: boolean;
   domainPressed: boolean;
   pointerLocked: boolean;
@@ -33,7 +33,6 @@ export class InputManager {
   private dragLastY = 0;
   private dashQueued = false;
   private domainQueued = false;
-  private worldQueued = false;
   private pointerLocked = false;
 
   constructor(
@@ -53,7 +52,6 @@ export class InputManager {
     this.draggingLook = false;
     this.dashQueued = false;
     this.domainQueued = false;
-    this.worldQueued = false;
     this.touch.resetStates();
   }
 
@@ -98,7 +96,6 @@ export class InputManager {
           this.dashQueued = true;
         }
         if (code === 'KeyR' || code === 'KeyQ') this.domainQueued = true;
-        if (code === 'KeyX') this.worldQueued = true;
         if (code === 'KeyV') this.callbacks.onCameraToggle?.();
         if (code === 'Digit1') this.callbacks.onSandboxHotkey?.('1');
         if (code === 'Digit2') this.callbacks.onSandboxHotkey?.('2');
@@ -185,7 +182,7 @@ export class InputManager {
       primaryHeld: this.mousePrimary || touchSnap.primaryHeld,
       secondaryHeld: this.mouseSecondary || this.keys.has('KeyE') || touchSnap.secondaryHeld,
       fireHeld: this.keys.has('KeyF') || touchSnap.fireHeld,
-      worldPressed: this.worldQueued || touchSnap.worldPressed,
+      worldHeld: this.keys.has('KeyX') || touchSnap.worldHeld,
       dashPressed: this.dashQueued || touchSnap.dashPressed,
       domainPressed: this.domainQueued || touchSnap.domainPressed,
       pointerLocked: this.pointerLocked,
@@ -195,7 +192,6 @@ export class InputManager {
     this.mouseLookY = 0;
     this.dashQueued = false;
     this.domainQueued = false;
-    this.worldQueued = false;
     return snap;
   }
 }

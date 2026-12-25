@@ -2,6 +2,8 @@ import type * as THREE from 'three';
 import type { ViewmodelPose } from '../entities/FirstPersonHands';
 import type { VowModifiers } from '../systems/BindingVows';
 
+export type SorcererId = 'sukuna' | 'yuji' | 'gojo' | 'megumi' | 'geto';
+
 export type DamageSource = 'dismantle' | 'cleave' | 'fire_arrow' | 'world_slash' | 'domain';
 
 export interface DamageResult {
@@ -12,9 +14,27 @@ export interface DamageResult {
   adaptationPct?: number;
 }
 
+export interface AbilitySlotMeta {
+  kanji: string;
+  label: string;
+  accentHex: string;
+}
+
+export interface SorcererAbilityMeta {
+  sorcererId: SorcererId;
+  sorcererName: string;
+  techniqueName: string;
+  kanji: string;
+  primary: AbilitySlotMeta;
+  secondary: AbilitySlotMeta;
+  special1: AbilitySlotMeta;
+  special2: AbilitySlotMeta;
+  domain: AbilitySlotMeta;
+}
+
 /**
  * Shared combat target contract implemented by Cursed Spirits, Adapting Bosses,
- * Sandbox Dummies, and destructible arena props (trees, boulders, pillars).
+ * Sandbox Dummies, and destructible arena/cityscape props.
  */
 export interface CombatTarget {
   readonly id: string;
@@ -24,7 +44,6 @@ export interface CombatTarget {
   readonly height: number;
   readonly maxHp: number;
   hp: number;
-  /** Damage reduction against non-adaptive slashes (0.0 to 0.85). Bypassed by Cleave, World Slash & Domain. */
   readonly armor: number;
   readonly isAlive: boolean;
   readonly isPillar?: boolean;
@@ -37,38 +56,45 @@ export interface CombatTarget {
     slashAngle?: number,
   ): DamageResult;
   setPinned?(pinned: boolean): void;
+  applyPull?(center: THREE.Vector3, strength: number, dt: number): void;
+  applyKnockback?(direction: THREE.Vector3, force: number): void;
+  applyStun?(durationSec: number): void;
+  setDamageVuln?(multiplier: number, durationSec: number): void;
 }
 
 export interface TechniqueHudState {
   techniqueId: string;
   techniqueName: string;
   kanji: string;
+  meta: SorcererAbilityMeta;
   cleaveInRange: boolean;
   cleaveTargetName: string;
   cleaveTargetArmor: number;
   cleaveTargetIsPillar: boolean;
   cleaveHolding: boolean;
-  /** 0..1 progress of touch-and-hold Cleave grid wrap */
   cleaveProgress: number;
-  /** True when Cleave hold is in the golden Black Flash release window */
   cleaveInSweetSpot: boolean;
-  /** 0..100 Furnace Heat meter for Divine Flame: Fire Arrow */
+  /** 0..100 Special 1 meter (Fire Arrow / Piercing Blood / Infinity / Nue / Rainbow Dragon) */
   furnaceMeter: number;
   fireArrowReady: boolean;
   fireArrowCharging: boolean;
   fireArrowCharge: number;
-  /** 0..100 World Cutting Slash charge meter */
+  /** 0..100 Special 2 meter (World Slash / Black Flash / Hollow Purple / Mahoraga / Uzumaki) */
   worldSlashMeter: number;
   worldSlashReady: boolean;
   worldSlashChanting: boolean;
+  /** 0..1 hold-to-overcharge progress for Special 2 */
+  special2Charge: number;
   chantStage: number;
-  /** Remaining seconds of Black Flash "In The Zone (120%)" buff */
+  /** Optional stockpile counter (e.g., Geto's absorbed curses) */
+  stockpileCount: number;
   zoneTimer: number;
-  /** 0..100 Domain Expansion meter */
   domainMeter: number;
   domainReady: boolean;
   domainActive: boolean;
   domainTimeRemaining: number;
+  /** Remaining seconds of post-Domain CT Burnout lockout (prevents Domain spam) */
+  domainBurnoutRemaining: number;
   dismantleCooldownRatio: number;
 }
 
@@ -78,17 +104,36 @@ export interface TechniqueVfxHooks {
     direction: THREE.Vector3,
     rollAngle: number,
     scale?: number,
+    colorHex?: number,
   ): { id: number; update(pos: THREE.Vector3, dir: THREE.Vector3): void; remove(): void };
   spawnFireArrowMesh(
     origin: THREE.Vector3,
     direction: THREE.Vector3,
+    scale?: number,
   ): { id: number; update(pos: THREE.Vector3, dir: THREE.Vector3): void; remove(): void };
+  spawnEnergyOrbMesh(
+    origin: THREE.Vector3,
+    colorHex: number,
+    coreHex: number,
+    radius: number,
+  ): { id: number; update(pos: THREE.Vector3, scale?: number): void; remove(): void };
+  spawnEnergyBeam(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    length: number,
+    width: number,
+    colorHex: number,
+    coreHex?: number,
+    duration?: number,
+  ): void;
+  spawnShockwaveRing(center: THREE.Vector3, maxRadius: number, colorHex: number): void;
   spawnFireExplosion(center: THREE.Vector3, radius: number, supercharged: boolean): void;
   updateWorldSlashTelegraph(
     active: boolean,
     origin: THREE.Vector3,
     direction: THREE.Vector3,
     progress: number,
+    colorHex?: number,
   ): void;
   spawnWorldSlashWave(origin: THREE.Vector3, direction: THREE.Vector3, width: number, length: number): void;
   spawnBlackFlash(pos: THREE.Vector3): void;
@@ -100,19 +145,25 @@ export interface TechniqueVfxHooks {
     progress: number,
     handPos: THREE.Vector3,
     inSweetSpot?: boolean,
+    colorHex?: number,
   ): void;
   spawnDicedShatter(target: CombatTarget, isPillar: boolean, intensity: number): void;
-  spawnDomainMonument(center: THREE.Vector3, radius: number): void;
-  updateDomainVisuals(active: boolean, remaining: number, totalDuration: number): void;
-  spawnDomainRandomSlash(center: THREE.Vector3, radius: number, targetPos?: THREE.Vector3): void;
+  spawnDomainMonument(center: THREE.Vector3, radius: number, colorHex?: number): void;
+  updateDomainVisuals(active: boolean, remaining: number, totalDuration: number, fogHex?: number): void;
+  spawnDomainRandomSlash(
+    center: THREE.Vector3,
+    radius: number,
+    targetPos?: THREE.Vector3,
+    colorHex?: number,
+  ): void;
   spawnDamagePopup(
     pos: THREE.Vector3,
     text: string,
     kind: 'dismantle' | 'resist' | 'cleave' | 'fire' | 'world' | 'black_flash' | 'domain',
   ): void;
   triggerImpactFlash(duration?: number, kind?: 'crimson' | 'black_flash' | 'world'): void;
-  triggerDomainBanner(show: boolean): void;
-  triggerChantBanner(stage: number): void;
+  triggerDomainBanner(show: boolean, jpText?: string, enText?: string): void;
+  triggerChantBanner(stage: number, customText?: string): void;
 }
 
 export interface TechniqueAudioHooks {
@@ -143,10 +194,13 @@ export interface TechniqueContext {
   cursedEnergy: number;
   maxCursedEnergy: number;
   infiniteCe: boolean;
+  isInfiniteArena: boolean;
   vows: VowModifiers;
   consumeCe(amount: number): boolean;
   refundCe(amount: number): void;
   healPlayer(amount: number): void;
+  setPlayerInvuln(durationSec: number): void;
+  triggerPlayerRecoil(strength: number): void;
   targets: CombatTarget[];
   arenaHalfSize: number;
   addTrauma(amount: number): void;
@@ -159,10 +213,11 @@ export interface TechniqueContext {
 }
 
 export interface CursedTechnique {
-  readonly id: string;
+  readonly id: SorcererId;
   readonly name: string;
   readonly kanji: string;
   readonly accentColor: number;
+  readonly meta: SorcererAbilityMeta;
   update(dt: number, ctx: TechniqueContext): void;
   onPrimaryStart(ctx: TechniqueContext): void;
   onPrimaryEnd(ctx: TechniqueContext): void;
@@ -170,15 +225,19 @@ export interface CursedTechnique {
   onSecondaryEnd(ctx: TechniqueContext): void;
   onFireArrowStart(ctx: TechniqueContext): void;
   onFireArrowEnd(ctx: TechniqueContext): void;
-  onWorldSlashActivate(ctx: TechniqueContext): boolean;
+  onWorldSlashStart(ctx: TechniqueContext): void;
+  onWorldSlashEnd(ctx: TechniqueContext): void;
   onDomainActivate(ctx: TechniqueContext): boolean;
+  setMaxPower(): void;
+  addBonusHeat?(amount: number): void;
+  triggerPerfectDodgeZone?(ctx: TechniqueContext): void;
   getHudState(): TechniqueHudState;
   reset(): void;
 }
 
 export class TechniqueRegistry {
-  private readonly techniques = new Map<string, CursedTechnique>();
-  private activeId: string | null = null;
+  private readonly techniques = new Map<SorcererId, CursedTechnique>();
+  private activeId: SorcererId | null = null;
 
   public register(technique: CursedTechnique): void {
     this.techniques.set(technique.id, technique);
@@ -187,7 +246,7 @@ export class TechniqueRegistry {
     }
   }
 
-  public get(id: string): CursedTechnique | undefined {
+  public get(id: SorcererId): CursedTechnique | undefined {
     return this.techniques.get(id);
   }
 
@@ -195,12 +254,10 @@ export class TechniqueRegistry {
     return Array.from(this.techniques.values());
   }
 
-  public setActive(id: string): boolean {
+  public setActive(id: SorcererId): boolean {
     if (!this.techniques.has(id)) return false;
     const prev = this.getActive();
-    if (prev && prev.id !== id) {
-      prev.reset();
-    }
+    if (prev && prev.id !== id) prev.reset();
     this.activeId = id;
     return true;
   }

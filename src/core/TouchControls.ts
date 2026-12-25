@@ -12,7 +12,7 @@ export interface TouchSnapshot {
   primaryHeld: boolean;
   secondaryHeld: boolean;
   fireHeld: boolean;
-  worldPressed: boolean;
+  worldHeld: boolean;
   dashPressed: boolean;
   domainPressed: boolean;
 }
@@ -73,7 +73,7 @@ export class TouchControls {
   private primaryHeld = false;
   private secondaryHeld = false;
   private fireHeld = false;
-  private worldQueued = false;
+  private worldHeld = false;
   private dashQueued = false;
   private domainQueued = false;
 
@@ -156,7 +156,7 @@ export class TouchControls {
     this.primaryHeld = false;
     this.secondaryHeld = false;
     this.fireHeld = false;
-    this.worldQueued = false;
+    this.worldHeld = false;
     this.dashQueued = false;
     this.domainQueued = false;
     this.joystickKnob.style.transform = 'translate(0px, 0px)';
@@ -330,17 +330,22 @@ export class TouchControls {
     this.btnFire.addEventListener('pointercancel', releaseFire);
     this.btnFire.addEventListener('lostpointercapture', releaseFire);
 
-    // World Cutting Slash
+    // World Cutting Slash / Hollow Purple / Black Flash / Uzumaki (Hold to Overcharge!)
     this.btnWorld.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
       this.notifyGesture();
-      this.worldQueued = true;
+      this.worldHeld = true;
       this.btnWorld.classList.add('pressed');
+      this.btnWorld.setPointerCapture?.(e.pointerId);
     });
-    const releaseWorld = () => this.btnWorld.classList.remove('pressed');
+    const releaseWorld = () => {
+      this.worldHeld = false;
+      this.btnWorld.classList.remove('pressed');
+    };
     this.btnWorld.addEventListener('pointerup', releaseWorld);
     this.btnWorld.addEventListener('pointercancel', releaseWorld);
+    this.btnWorld.addEventListener('lostpointercapture', releaseWorld);
 
     // Dash
     this.btnDash.addEventListener('pointerdown', (e) => {
@@ -392,19 +397,36 @@ export class TouchControls {
       primaryHeld: this.primaryHeld,
       secondaryHeld: this.secondaryHeld,
       fireHeld: this.fireHeld,
-      worldPressed: this.worldQueued,
+      worldHeld: this.worldHeld,
       dashPressed: this.dashQueued,
       domainPressed: this.domainQueued,
     };
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
-    this.worldQueued = false;
     this.dashQueued = false;
     this.domainQueued = false;
     return snap;
   }
 
+  private setBtnText(btn: HTMLElement, kanji: string, sub: string): void {
+    const k = btn.querySelector('.touch-kanji');
+    const s = btn.querySelector('.touch-sub');
+    if (k && k.textContent !== kanji) k.textContent = kanji;
+    if (s && s.textContent !== sub) s.textContent = sub;
+  }
+
   public syncHud(hud: TechniqueHudState, dashCooldownRatio: number): void {
+    // Sync dynamic sorcerer kanji & labels on all 5 technique buttons
+    this.setBtnText(this.btnDismantle, hud.meta.primary.kanji, hud.meta.primary.label);
+    this.setBtnText(this.btnCleave, hud.meta.secondary.kanji, hud.meta.secondary.label);
+    this.setBtnText(this.btnFire, hud.meta.special1.kanji, hud.meta.special1.label);
+    this.setBtnText(this.btnWorld, hud.meta.special2.kanji, hud.meta.special2.label);
+    this.setBtnText(
+      this.btnDomain,
+      hud.meta.domain.kanji,
+      hud.domainBurnoutRemaining > 0 ? `${Math.ceil(hud.domainBurnoutRemaining)}s` : hud.meta.domain.label,
+    );
+
     this.btnCleave.classList.toggle('in-range', hud.cleaveInRange && !hud.cleaveHolding);
     this.btnCleave.classList.toggle('holding', hud.cleaveHolding);
     this.btnCleave.classList.toggle('sweet-spot', hud.cleaveInSweetSpot);
@@ -413,35 +435,35 @@ export class TouchControls {
       this.cleaveProgressCircle.style.strokeDashoffset = offset.toFixed(2);
     }
     if (this.cleaveBadge) {
-      if (hud.cleaveInSweetSpot) {
-        this.cleaveBadge.textContent = '黒閃 NOW!';
-      } else if (hud.cleaveHolding) {
-        this.cleaveBadge.textContent = `${Math.round(hud.cleaveProgress * 100)}%`;
-      } else if (hud.cleaveInRange) {
-        this.cleaveBadge.textContent = 'HOLD!';
-      } else {
-        this.cleaveBadge.textContent = 'CLOSE';
-      }
+      if (hud.cleaveInSweetSpot) this.cleaveBadge.textContent = '黒閃 NOW!';
+      else if (hud.cleaveHolding) this.cleaveBadge.textContent = `${Math.round(hud.cleaveProgress * 100)}%`;
+      else if (hud.cleaveInRange) this.cleaveBadge.textContent = 'HOLD!';
+      else this.cleaveBadge.textContent = 'CLOSE';
     }
 
-    // Domain button radial meter
     this.btnDomain.classList.toggle('ready', hud.domainReady && !hud.domainActive);
     if (this.domainProgressCircle) {
-      const frac = hud.domainActive ? 1 : Math.max(0, Math.min(1, hud.domainMeter / 100));
+      const frac = hud.domainActive
+        ? 1
+        : hud.domainBurnoutRemaining > 0
+          ? 0
+          : Math.max(0, Math.min(1, hud.domainMeter / 100));
       this.domainProgressCircle.style.strokeDashoffset = (DOMAIN_ARC_LEN * (1 - frac)).toFixed(2);
     }
 
-    // Fire Arrow radial Furnace meter
     this.btnFire.classList.toggle('ready', hud.fireArrowReady);
     if (this.fireProgressCircle) {
-      const frac = Math.max(0, Math.min(1, hud.furnaceMeter / 100));
+      const frac = hud.fireArrowCharging
+        ? hud.fireArrowCharge
+        : Math.max(0, Math.min(1, hud.furnaceMeter / 100));
       this.fireProgressCircle.style.strokeDashoffset = (OUTER_ARC_LEN * (1 - frac)).toFixed(2);
     }
 
-    // World Cutting Slash radial charge meter
     this.btnWorld.classList.toggle('ready', hud.worldSlashReady);
     if (this.worldProgressCircle) {
-      const frac = hud.worldSlashChanting ? 1 : Math.max(0, Math.min(1, hud.worldSlashMeter / 100));
+      const frac = hud.worldSlashChanting
+        ? Math.max(0.15, hud.special2Charge)
+        : Math.max(0, Math.min(1, hud.worldSlashMeter / 100));
       this.worldProgressCircle.style.strokeDashoffset = (OUTER_ARC_LEN * (1 - frac)).toFixed(2);
     }
 

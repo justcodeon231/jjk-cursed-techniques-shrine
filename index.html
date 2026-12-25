@@ -316,21 +316,49 @@
             <div class="title-jp-line">呪術廻戦 ・ 御廚子</div>
             <span id="offline-badge" class="offline-badge mono">OFFLINE PWA</span>
           </div>
-          <h1 id="main-title">CURSED TECHNIQUES: SHRINE</h1>
+          <h1 id="main-title">CURSED TECHNIQUES</h1>
 
-          <!-- Arena Biome Selector -->
+          <!-- Playable Sorcerer Roster Selector -->
+          <div class="sorcerer-selector" role="radiogroup" aria-label="Select Playable Sorcerer">
+            <button id="btn-sorc-sukuna" type="button" class="sorc-chip active" data-sorcerer="sukuna">
+              <span class="sorc-jp">御廚子</span>
+              <span>Sukuna</span>
+            </button>
+            <button id="btn-sorc-yuji" type="button" class="sorc-chip" data-sorcerer="yuji">
+              <span class="sorc-jp">≡ 虎杖</span>
+              <span>Modulo Yuji</span>
+            </button>
+            <button id="btn-sorc-gojo" type="button" class="sorc-chip" data-sorcerer="gojo">
+              <span class="sorc-jp">無下限</span>
+              <span>Gojo</span>
+            </button>
+            <button id="btn-sorc-megumi" type="button" class="sorc-chip" data-sorcerer="megumi">
+              <span class="sorc-jp">十種影</span>
+              <span>Megumi</span>
+            </button>
+            <button id="btn-sorc-geto" type="button" class="sorc-chip" data-sorcerer="geto">
+              <span class="sorc-jp">呪霊操</span>
+              <span>Geto</span>
+            </button>
+          </div>
+
+          <!-- Arena Biome Selector (4 Arenas, Endless City Default) -->
           <div class="arena-selector" role="radiogroup" aria-label="Select Arena Setting">
-            <button id="btn-arena-forest" type="button" class="arena-chip active" data-arena="forest">
+            <button id="btn-arena-cityscape" type="button" class="arena-chip active" data-arena="cityscape">
+              <span class="arena-jp">無限都市</span>
+              <span>Endless City</span>
+            </button>
+            <button id="btn-arena-forest" type="button" class="arena-chip" data-arena="forest">
               <span class="arena-jp">月夜の呪森</span>
-              <span>Cursed Forest</span>
+              <span>Forest</span>
             </button>
             <button id="btn-arena-savanna" type="button" class="arena-chip" data-arena="savanna">
               <span class="arena-jp">黄昏の草原</span>
-              <span>Dusk Savanna</span>
+              <span>Savanna</span>
             </button>
             <button id="btn-arena-shibuya" type="button" class="arena-chip" data-arena="shibuya">
               <span class="arena-jp">渋谷事変</span>
-              <span>Shibuya Night</span>
+              <span>Shibuya</span>
             </button>
           </div>
 

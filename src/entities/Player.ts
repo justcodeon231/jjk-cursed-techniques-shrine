@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SorcererId } from '../techniques/CursedTechnique';
 import type { ViewmodelPose } from './FirstPersonHands';
 
 interface Afterimage {
@@ -6,10 +7,21 @@ interface Afterimage {
   life: number;
 }
 
+const SORCERER_PALETTES: Record<
+  SorcererId,
+  { coat: number; inner: number; sash: number; hair: number; accent: number; blindfold?: boolean; hood?: boolean }
+> = {
+  sukuna: { coat: 0x15141c, inner: 0xe6dfd6, sash: 0x9c1127, hair: 0xd98f88, accent: 0xdc143c },
+  yuji: { coat: 0xeceae4, inner: 0x181820, sash: 0xdc143c, hair: 0xe2928c, accent: 0xff2647, hood: true },
+  gojo: { coat: 0x111521, inner: 0x181e30, sash: 0x38bdf8, hair: 0xf4f7ff, accent: 0x38bdf8, blindfold: true },
+  megumi: { coat: 0x121826, inner: 0x1b2336, sash: 0x4f46e5, hair: 0x14161e, accent: 0x6366f1 },
+  geto: { coat: 0x141218, inner: 0x1e1a22, sash: 0xd4a438, hair: 0x121216, accent: 0xeab308 },
+};
+
 /**
- * Articulated Sukuna-inspired 3D character rig with movement physics,
- * Cursed Step dash (+ afterimages & i-frames), HP/CE pools, Binding Vow stat scaling,
- * and visibility toggle for First-Person mode.
+ * Articulated 3D Sorcerer rig supporting all 5 playable characters,
+ * expressive sprint lean/banking, torso twist on attacks, heavy recoil kickback,
+ * Gojo Infinity shield visual, and infinite-city free movement.
  */
 export class Player {
   public readonly group = new THREE.Group();
@@ -28,69 +40,96 @@ export class Player {
   private dashTimer = 0;
   private readonly dashDir = new THREE.Vector3();
   private invulnTimer = 0;
+  private shieldTimer = 0;
 
   private pose: ViewmodelPose = 'idle';
   private poseTimer = 0;
   private walkPhase = 0;
+  private leanPitch = 0;
+  private leanRoll = 0;
+  private torsoTwist = 0;
+  private recoil = 0;
+  private currentSorcerer: SorcererId = 'sukuna';
 
   private readonly torso: THREE.Group;
   private readonly leftArm: THREE.Group;
   private readonly rightArm: THREE.Group;
   private readonly leftLeg: THREE.Group;
   private readonly rightLeg: THREE.Group;
+  private readonly coatMat: THREE.MeshStandardMaterial;
+  private readonly innerMat: THREE.MeshStandardMaterial;
+  private readonly sashMat: THREE.MeshStandardMaterial;
+  private readonly hairMat: THREE.MeshStandardMaterial;
+  private readonly blindfoldMesh: THREE.Mesh;
+  private readonly hoodMesh: THREE.Mesh;
+  private readonly infinitySphere: THREE.Mesh;
   private readonly afterimages: Afterimage[] = [];
   private readonly afterimageGeo = new THREE.CapsuleGeometry(0.32, 1.15, 4, 8);
 
   constructor(private readonly scene: THREE.Scene) {
     this.group.position.copy(this.position);
 
-    const haoriMat = new THREE.MeshStandardMaterial({ color: 0x15141c, roughness: 0.78 });
-    const kimonoWhite = new THREE.MeshStandardMaterial({ color: 0xe6dfd6, roughness: 0.72 });
-    const obiMat = new THREE.MeshStandardMaterial({ color: 0x9c1127, roughness: 0.55 });
+    this.coatMat = new THREE.MeshStandardMaterial({ color: 0x15141c, roughness: 0.76 });
+    this.innerMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd6, roughness: 0.72 });
+    this.sashMat = new THREE.MeshStandardMaterial({ color: 0x9c1127, roughness: 0.52 });
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xdfbaa4, roughness: 0.65 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0xd98f88, roughness: 0.75 });
+    this.hairMat = new THREE.MeshStandardMaterial({ color: 0xd98f88, roughness: 0.75 });
     const inkMat = new THREE.MeshBasicMaterial({ color: 0x121015 });
 
     this.leftLeg = new THREE.Group();
     this.leftLeg.position.set(-0.2, 0.86, 0);
-    const lLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.86, 0.3), haoriMat);
+    const lLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.86, 0.3), this.coatMat);
     lLegMesh.position.y = -0.43;
     lLegMesh.castShadow = true;
     this.leftLeg.add(lLegMesh);
 
     this.rightLeg = new THREE.Group();
     this.rightLeg.position.set(0.2, 0.86, 0);
-    const rLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.86, 0.3), haoriMat);
+    const rLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.86, 0.3), this.coatMat);
     rLegMesh.position.y = -0.43;
     rLegMesh.castShadow = true;
     this.rightLeg.add(rLegMesh);
 
     this.torso = new THREE.Group();
     this.torso.position.y = 0.9;
-    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.82, 0.38), kimonoWhite);
+    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.82, 0.38), this.innerMat);
     chest.position.y = 0.42;
     chest.castShadow = true;
-    const haoriCoat = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.8, 0.42), haoriMat);
-    haoriCoat.position.set(0, 0.4, 0.04);
-    haoriCoat.castShadow = true;
-    const obi = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.18, 0.44), obiMat);
-    obi.position.set(0, 0.04, 0);
-    this.torso.add(chest, haoriCoat, obi);
+    const coat = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.84, 0.43), this.coatMat);
+    coat.position.set(0, 0.4, 0.04);
+    coat.castShadow = true;
+    const sash = new THREE.Mesh(new THREE.BoxGeometry(0.79, 0.18, 0.45), this.sashMat);
+    sash.position.set(0, 0.04, 0);
+    this.torso.add(chest, coat, sash);
 
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.4), skinMat);
     head.position.set(0, 1.08, 0);
     head.castShadow = true;
-    const hair = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.42, 7), hairMat);
+    const hair = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.42, 7), this.hairMat);
     hair.position.set(0, 1.32, 0.04);
     hair.rotation.x = 0.25;
-    const mark1 = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.42), inkMat);
-    mark1.position.set(0, 1.18, 0);
-    this.torso.add(head, hair, mark1);
+    const mark = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.42), inkMat);
+    mark.position.set(0, 1.18, 0);
+
+    // Gojo blindfold
+    this.blindfoldMesh = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.44), inkMat);
+    this.blindfoldMesh.position.set(0, 1.1, -0.01);
+    this.blindfoldMesh.visible = false;
+
+    // Modulo Yuji signature white parka hood
+    this.hoodMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.62, 0.52, 0.56),
+      new THREE.MeshStandardMaterial({ color: 0xf0eee8, roughness: 0.72 }),
+    );
+    this.hoodMesh.position.set(0, 1.12, 0.08);
+    this.hoodMesh.visible = false;
+
+    this.torso.add(head, hair, mark, this.blindfoldMesh, this.hoodMesh);
 
     const makeArm = (side: -1 | 1) => {
       const arm = new THREE.Group();
       arm.position.set(side * 0.48, 0.72, 0);
-      const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.44, 0.26), kimonoWhite);
+      const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.46, 0.26), this.coatMat);
       sleeve.position.y = -0.18;
       sleeve.castShadow = true;
       const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.36, 0.18), skinMat);
@@ -105,12 +144,46 @@ export class Player {
     this.rightArm = makeArm(1);
     this.torso.add(this.leftArm, this.rightArm);
 
-    this.group.add(this.leftLeg, this.rightLeg, this.torso);
+    // Spatial Infinity Shield aura
+    this.infinitySphere = new THREE.Mesh(
+      new THREE.SphereGeometry(1.45, 18, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.22,
+        wireframe: true,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    this.infinitySphere.position.y = 1.15;
+    this.infinitySphere.visible = false;
+
+    this.group.add(this.leftLeg, this.rightLeg, this.torso, this.infinitySphere);
     this.scene.add(this.group);
+  }
+
+  public setSorcererAppearance(id: SorcererId): void {
+    this.currentSorcerer = id;
+    const p = SORCERER_PALETTES[id];
+    this.coatMat.color.setHex(p.coat);
+    this.innerMat.color.setHex(p.inner);
+    this.sashMat.color.setHex(p.sash);
+    this.hairMat.color.setHex(p.hair);
+    this.blindfoldMesh.visible = Boolean(p.blindfold);
+    this.hoodMesh.visible = Boolean(p.hood);
   }
 
   public setBodyVisible(visible: boolean): void {
     this.group.visible = visible;
+  }
+
+  public setInvulnerable(durationSec: number): void {
+    this.invulnTimer = Math.max(this.invulnTimer, durationSec);
+    this.shieldTimer = Math.max(this.shieldTimer, durationSec);
+  }
+
+  public triggerRecoil(strength: number): void {
+    this.recoil = Math.min(0.65, this.recoil + strength);
   }
 
   public applyStatLimits(maxHpMult: number, maxCeDelta: number, dashCooldownMult: number): void {
@@ -143,8 +216,15 @@ export class Player {
 
   public setPose(pose: ViewmodelPose): void {
     this.pose = pose;
-    if (pose === 'slash_left' || pose === 'slash_right' || pose === 'fire_release' || pose === 'world_release') {
+    if (pose === 'slash_right' || pose === 'world_release') {
       this.poseTimer = 0.22;
+      this.torsoTwist = 0.42;
+    } else if (pose === 'slash_left') {
+      this.poseTimer = 0.22;
+      this.torsoTwist = -0.42;
+    } else if (pose === 'fire_release') {
+      this.poseTimer = 0.26;
+      this.recoil = Math.max(this.recoil, 0.35);
     } else if (pose === 'domain') {
       this.poseTimer = 0.8;
     } else if (pose === 'idle') {
@@ -158,7 +238,7 @@ export class Player {
     this.dashDir.y = 0;
     this.dashDir.normalize();
     this.dashTimer = 0.2;
-    this.invulnTimer = 0.3;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.3);
     this.dashCooldown = this.dashCooldownMax;
     this.spawnAfterimage();
     return true;
@@ -196,6 +276,7 @@ export class Player {
     if (this.invulnTimer > 0 || this.hp <= 0) return false;
     this.hp = Math.max(0, this.hp - amount);
     this.invulnTimer = 0.28;
+    this.recoil = Math.min(0.55, this.recoil + 0.32);
     return true;
   }
 
@@ -212,9 +293,15 @@ export class Player {
     isCleaveHolding: boolean,
     ceRegenMult = 1,
     speedMult = 1,
+    isInfiniteArena = false,
   ): void {
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+    this.infinitySphere.visible = this.shieldTimer > 0;
+    if (this.infinitySphere.visible) {
+      this.infinitySphere.rotation.y += dt * 1.4;
+    }
 
     if (!this.infiniteCe) {
       this.ce = Math.min(this.maxCe, this.ce + 15.5 * ceRegenMult * dt);
@@ -233,25 +320,28 @@ export class Player {
 
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
-      this.position.x += this.dashDir.x * 23 * speedMult * dt;
-      this.position.z += this.dashDir.z * 23 * speedMult * dt;
+      this.position.x += this.dashDir.x * 24 * speedMult * dt;
+      this.position.z += this.dashDir.z * 24 * speedMult * dt;
       if (Math.random() < 0.5) this.spawnAfterimage();
     } else {
-      const speed = (isCleaveHolding ? 2.5 : 8.6) * speedMult;
+      const speed = (isCleaveHolding ? 2.6 : 9.0) * speedMult;
       if (moveMag > 0.02) {
         const nx = worldMoveX / Math.max(1, moveMag);
         const nz = worldMoveZ / Math.max(1, moveMag);
         this.position.x += nx * speed * dt;
         this.position.z += nz * speed * dt;
-        this.walkPhase += dt * (isCleaveHolding ? 4 : 11);
+        this.walkPhase += dt * (isCleaveHolding ? 4 : 12);
       } else {
         this.walkPhase = 0;
       }
     }
 
-    const lim = arenaHalfSize - 1.1;
-    this.position.x = Math.max(-lim, Math.min(lim, this.position.x));
-    this.position.z = Math.max(-lim, Math.min(lim, this.position.z));
+    // Clamp only in bounded arenas (Endless Cityscape has no boundary walls!)
+    if (!isInfiniteArena) {
+      const lim = arenaHalfSize - 1.1;
+      this.position.x = Math.max(-lim, Math.min(lim, this.position.x));
+      this.position.z = Math.max(-lim, Math.min(lim, this.position.z));
+    }
 
     if (!isCleaveHolding) {
       let diff = camYaw - this.facingYaw;
@@ -260,10 +350,24 @@ export class Player {
       this.facingYaw += diff * Math.min(1, dt * 14);
     }
 
-    this.group.position.copy(this.position);
+    // Expressive movement lean, banking, torso twist, and heavy recoil
+    const targetPitch = (this.dashTimer > 0 ? -0.34 : moveInputZ * 0.16) + this.recoil;
+    const targetRoll = -moveInputX * (this.dashTimer > 0 ? 0.24 : 0.14);
+    const damp = 1 - Math.exp(-12 * dt);
+    this.leanPitch = THREE.MathUtils.lerp(this.leanPitch, targetPitch, damp);
+    this.leanRoll = THREE.MathUtils.lerp(this.leanRoll, targetRoll, damp);
+    this.torsoTwist = THREE.MathUtils.lerp(this.torsoTwist, 0, damp);
+    this.recoil = Math.max(0, this.recoil - dt * 2.2);
+
+    const bounceY = moveMag > 0.05 ? Math.abs(Math.sin(this.walkPhase)) * 0.09 : 0;
+    this.group.position.set(this.position.x, this.position.y + bounceY, this.position.z);
     this.group.rotation.y = this.facingYaw;
 
-    const swing = Math.sin(this.walkPhase) * 0.52 * Math.min(1, moveMag);
+    this.torso.rotation.x = this.leanPitch;
+    this.torso.rotation.z = this.leanRoll;
+    this.torso.rotation.y = this.torsoTwist;
+
+    const swing = Math.sin(this.walkPhase) * 0.62 * Math.min(1, moveMag);
     this.leftLeg.rotation.x = swing;
     this.rightLeg.rotation.x = -swing;
 
@@ -280,11 +384,11 @@ export class Player {
     }
 
     if (this.pose === 'slash_right' || this.pose === 'world_release') {
-      this.rightArm.rotation.set(-1.35, -0.35, 0.45);
-      this.leftArm.rotation.set(0.15, 0, -0.2);
+      this.rightArm.rotation.set(-1.45, -0.35, 0.5);
+      this.leftArm.rotation.set(0.25, 0, -0.2);
     } else if (this.pose === 'slash_left') {
-      this.leftArm.rotation.set(-1.35, 0.35, -0.45);
-      this.rightArm.rotation.set(0.15, 0, 0.2);
+      this.leftArm.rotation.set(-1.45, 0.35, -0.5);
+      this.rightArm.rotation.set(0.25, 0, 0.2);
     } else if (this.pose === 'cleave_hold') {
       this.rightArm.rotation.set(-1.55, 0.08, 0.1);
       this.leftArm.rotation.set(-0.6, 0.3, -0.25);
@@ -295,8 +399,8 @@ export class Player {
       this.rightArm.rotation.set(-1.15, -0.65, 0.1);
       this.leftArm.rotation.set(-1.15, 0.65, -0.1);
     } else {
-      this.rightArm.rotation.set(-swing * 0.45, 0, 0.08);
-      this.leftArm.rotation.set(swing * 0.45, 0, -0.08);
+      this.rightArm.rotation.set(-swing * 0.55, 0, 0.1);
+      this.leftArm.rotation.set(swing * 0.55, 0, -0.1);
     }
 
     for (let i = this.afterimages.length - 1; i >= 0; i--) {
@@ -315,7 +419,7 @@ export class Player {
 
   private spawnAfterimage(): void {
     const mat = new THREE.MeshBasicMaterial({
-      color: 0xdc143c,
+      color: SORCERER_PALETTES[this.currentSorcerer].accent,
       transparent: true,
       opacity: 0.34,
       blending: THREE.AdditiveBlending,
@@ -337,6 +441,12 @@ export class Player {
     this.dashCooldown = 0;
     this.dashTimer = 0;
     this.invulnTimer = 0;
+    this.shieldTimer = 0;
+    this.infinitySphere.visible = false;
+    this.leanPitch = 0;
+    this.leanRoll = 0;
+    this.torsoTwist = 0;
+    this.recoil = 0;
     this.pose = 'idle';
     this.poseTimer = 0;
     this.group.position.copy(this.position);

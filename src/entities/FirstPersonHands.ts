@@ -21,6 +21,8 @@ export class FirstPersonHands {
   private readonly rightHand: THREE.Group;
   private readonly flameBow: THREE.Group;
   private readonly cleaveOrb: THREE.Mesh;
+  private readonly sleeveMat: THREE.MeshStandardMaterial;
+  private readonly orbMat: THREE.MeshBasicMaterial;
 
   private pose: ViewmodelPose = 'idle';
   private poseTimer = 0;
@@ -29,22 +31,20 @@ export class FirstPersonHands {
   constructor() {
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xdfbaa4, roughness: 0.6 });
     const inkMat = new THREE.MeshBasicMaterial({ color: 0x110e14 });
-    const sleeveMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd6, roughness: 0.72 });
+    this.sleeveMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd6, roughness: 0.72 });
 
     const makeArm = (side: -1 | 1) => {
       const arm = new THREE.Group();
       const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.44), skinMat);
       forearm.position.set(0, 0, 0.18);
-      const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.24), sleeveMat);
+      const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.24), this.sleeveMat);
       sleeve.position.set(0, 0, 0.38);
 
-      // Sukuna wrist tattoo bands
       const band1 = new THREE.Mesh(new THREE.BoxGeometry(0.118, 0.118, 0.045), inkMat);
       band1.position.set(0, 0, 0.08);
       const band2 = new THREE.Mesh(new THREE.BoxGeometry(0.118, 0.118, 0.03), inkMat);
       band2.position.set(0, 0, 0.16);
 
-      // Palm + two extended fingers for slashing gestures
       const palm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.055, 0.14), skinMat);
       palm.position.set(0, 0.01, -0.08);
       const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.038, 0.12), skinMat);
@@ -57,7 +57,6 @@ export class FirstPersonHands {
     this.leftHand = makeArm(-1);
     this.rightHand = makeArm(1);
 
-    // Glowing molten flame bow + arrow shown while charging Divine Flame (竈・開)
     this.flameBow = new THREE.Group();
     const fireMat = new THREE.MeshBasicMaterial({
       color: 0xff6a1a,
@@ -86,21 +85,23 @@ export class FirstPersonHands {
     this.flameBow.add(bowArc, arrowShaft, arrowHead);
     this.flameBow.visible = false;
 
-    // Crimson palm orb shown during Cleave hold
-    this.cleaveOrb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.085, 10, 10),
-      new THREE.MeshBasicMaterial({
-        color: 0xff2647,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
+    this.orbMat = new THREE.MeshBasicMaterial({
+      color: 0xff2647,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+    });
+    this.cleaveOrb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), this.orbMat);
     this.cleaveOrb.position.set(0.14, -0.1, -0.55);
     this.cleaveOrb.visible = false;
 
     this.group.add(this.leftHand, this.rightHand, this.flameBow, this.cleaveOrb);
     this.group.visible = false;
+  }
+
+  public setSorcererTheme(sleeveHex: number, orbHex: number): void {
+    this.sleeveMat.color.setHex(sleeveHex);
+    this.orbMat.color.setHex(orbHex);
   }
 
   public setVisible(visible: boolean): void {

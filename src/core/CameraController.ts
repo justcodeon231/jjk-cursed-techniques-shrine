@@ -177,13 +177,17 @@ export class CameraController {
     }
   }
 
+  /**
+   * Subtle soft aim-assist (NOT full aimbot): within a narrow 4.5° cone (2° desktop),
+   * nudges the aim vector only 35% toward the target center so real aiming still matters.
+   */
   public getAimData(targets: CombatTarget[], softAssist: boolean): AimData {
     const origin = this.camera.position.clone();
     this.camera.getWorldDirection(this.aimDir).normalize();
 
     let bestDist = 44;
     let bestTargetPoint: THREE.Vector3 | null = null;
-    let bestScore = softAssist ? Math.cos((9 * Math.PI) / 180) : Math.cos((2.6 * Math.PI) / 180);
+    let bestScore = softAssist ? Math.cos((4.5 * Math.PI) / 180) : Math.cos((2.0 * Math.PI) / 180);
 
     for (const t of targets) {
       if (!t.isAlive) continue;
@@ -201,11 +205,11 @@ export class CameraController {
       }
     }
 
-    if (bestTargetPoint && softAssist) {
-      this.aimDir.copy(bestTargetPoint).sub(origin).normalize();
-      this.aimPoint.copy(bestTargetPoint);
-    } else if (bestTargetPoint) {
-      this.aimPoint.copy(bestTargetPoint);
+    if (bestTargetPoint) {
+      const toTargetDir = bestTargetPoint.clone().sub(origin).normalize();
+      const blend = softAssist ? 0.35 : 0.18;
+      this.aimDir.lerp(toTargetDir, blend).normalize();
+      this.aimPoint.copy(origin).addScaledVector(this.aimDir, bestDist);
     } else {
       this.aimPoint.copy(origin).addScaledVector(this.aimDir, bestDist);
       if (this.aimPoint.y < 0.4) this.aimPoint.y = 0.4;

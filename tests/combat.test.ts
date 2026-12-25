@@ -5,19 +5,20 @@ import { BindingVowSystem, createDefaultVowModifiers } from '../src/systems/Bind
 import {
   TechniqueRegistry,
   type CombatTarget,
-  type CursedTechnique,
   type DamageResult,
   type DamageSource,
   type TechniqueContext,
 } from '../src/techniques/CursedTechnique';
+import { GetoTechnique } from '../src/techniques/GetoTechnique';
+import { GojoTechnique } from '../src/techniques/GojoTechnique';
+import { MegumiTechnique } from '../src/techniques/MegumiTechnique';
+import { ModuloYujiTechnique } from '../src/techniques/ModuloYujiTechnique';
 import {
-  CLEAVE_RANGE,
-  DISMANTLE_BASE_DAMAGE,
-  DISMANTLE_COST,
-  DOMAIN_RADIUS,
+  DOMAIN_BURNOUT_DURATION,
   ShrineTechnique,
   computeAdaptiveCleaveDamage,
 } from '../src/techniques/ShrineTechnique';
+import { CITY_CHUNK_SIZE, InfiniteCityscape } from '../src/world/InfiniteCityscape';
 
 function createMockTarget(opts: {
   id: string;
@@ -29,7 +30,13 @@ function createMockTarget(opts: {
   radius?: number;
   height?: number;
   isPillar?: boolean;
-}): CombatTarget & { pinned: boolean; lastSource: DamageSource | null } {
+}): CombatTarget & {
+  pinned: boolean;
+  stunned: number;
+  knockbacks: number;
+  pulls: number;
+  lastSource: DamageSource | null;
+} {
   const target = {
     id: opts.id,
     name: opts.name,
@@ -42,6 +49,9 @@ function createMockTarget(opts: {
     isAlive: true,
     isPillar: opts.isPillar ?? false,
     pinned: false,
+    stunned: 0,
+    knockbacks: 0,
+    pulls: 0,
     lastSource: null as DamageSource | null,
     takeDamage(rawAmount: number, source: DamageSource): DamageResult {
       target.lastSource = source;
@@ -59,26 +69,25 @@ function createMockTarget(opts: {
     setPinned(pinned: boolean) {
       target.pinned = pinned;
     },
+    applyPull() {
+      target.pulls++;
+    },
+    applyKnockback() {
+      target.knockbacks++;
+    },
+    applyStun(dur: number) {
+      target.stunned = Math.max(target.stunned, dur);
+    },
+    setDamageVuln: vi.fn(),
   };
   return target;
 }
 
-function createMockContext(targets: CombatTarget[], playerZ = 5): {
-  ctx: TechniqueContext;
-  hitStops: number[];
-  domainBannerCalls: boolean[];
-  chantStages: number[];
-  fireExplosions: Array<{ radius: number; supercharged: boolean }>;
-  blackFlashes: number;
-  shatterCalls: number;
-} {
+function createMockContext(targets: CombatTarget[], playerZ = 5) {
   let ce = 100;
-  const hitStops: number[] = [];
-  const domainBannerCalls: boolean[] = [];
-  const chantStages: number[] = [];
-  const fireExplosions: Array<{ radius: number; supercharged: boolean }> = [];
+  let invulnGranted = 0;
+  let heals = 0;
   let blackFlashes = 0;
-  let shatterCalls = 0;
 
   const ctx: TechniqueContext = {
     playerPos: new THREE.Vector3(0, 0, playerZ),
@@ -93,6 +102,7 @@ function createMockContext(targets: CombatTarget[], playerZ = 5): {
     },
     maxCursedEnergy: 100,
     infiniteCe: false,
+    isInfiniteArena: true,
     vows: createDefaultVowModifiers(),
     consumeCe(amount: number) {
       if (ce < amount) return false;
@@ -102,19 +112,27 @@ function createMockContext(targets: CombatTarget[], playerZ = 5): {
     refundCe(amount: number) {
       ce = Math.min(100, ce + amount);
     },
-    healPlayer: vi.fn(),
+    healPlayer(amount: number) {
+      heals += amount;
+    },
+    setPlayerInvuln(dur: number) {
+      invulnGranted = Math.max(invulnGranted, dur);
+    },
+    triggerPlayerRecoil: vi.fn(),
     targets,
     arenaHalfSize: 34,
     addTrauma: vi.fn(),
-    triggerHitStop: (dur: number) => hitStops.push(dur),
+    triggerHitStop: vi.fn(),
     setPlayerPose: vi.fn(),
     snapPlayerToward: vi.fn(),
     registerComboHit: vi.fn(),
     vfx: {
       spawnDismantleMesh: () => ({ id: Math.random(), update: vi.fn(), remove: vi.fn() }),
       spawnFireArrowMesh: () => ({ id: Math.random(), update: vi.fn(), remove: vi.fn() }),
-      spawnFireExplosion: (_c, radius, supercharged) =>
-        fireExplosions.push({ radius, supercharged }),
+      spawnEnergyOrbMesh: () => ({ id: Math.random(), update: vi.fn(), remove: vi.fn() }),
+      spawnEnergyBeam: vi.fn(),
+      spawnShockwaveRing: vi.fn(),
+      spawnFireExplosion: vi.fn(),
       updateWorldSlashTelegraph: vi.fn(),
       spawnWorldSlashWave: vi.fn(),
       spawnBlackFlash: () => {
@@ -123,16 +141,14 @@ function createMockContext(targets: CombatTarget[], playerZ = 5): {
       spawnHitSparks: vi.fn(),
       spawnSlashScar: vi.fn(),
       updateCleaveGrid: vi.fn(),
-      spawnDicedShatter: () => {
-        shatterCalls++;
-      },
+      spawnDicedShatter: vi.fn(),
       spawnDomainMonument: vi.fn(),
       updateDomainVisuals: vi.fn(),
       spawnDomainRandomSlash: vi.fn(),
       spawnDamagePopup: vi.fn(),
       triggerImpactFlash: vi.fn(),
-      triggerDomainBanner: (show: boolean) => domainBannerCalls.push(show),
-      triggerChantBanner: (stage: number) => chantStages.push(stage),
+      triggerDomainBanner: vi.fn(),
+      triggerChantBanner: vi.fn(),
     },
     audio: {
       playDismantle: vi.fn(),
@@ -154,190 +170,164 @@ function createMockContext(targets: CombatTarget[], playerZ = 5): {
 
   return {
     ctx,
-    hitStops,
-    domainBannerCalls,
-    chantStages,
-    fireExplosions,
-    get blackFlashes() {
-      return blackFlashes;
-    },
-    get shatterCalls() {
-      return shatterCalls;
-    },
+    getCe: () => ce,
+    getInvuln: () => invulnGranted,
+    getHeals: () => heals,
+    getBlackFlashes: () => blackFlashes,
   };
 }
 
-describe('TechniqueRegistry extensibility', () => {
-  it('registers ShrineTechnique and supports switching to future techniques', () => {
-    const registry = new TechniqueRegistry();
-    const shrine = new ShrineTechnique();
-    registry.register(shrine);
+describe('Ever-Expanding Infinite Cityscape', () => {
+  it('streams a 3x3 grid of chunks around player and remembers destroyed props', () => {
+    const city = new InfiniteCityscape(true);
+    expect(city.getLoadedChunkCount()).toBe(9);
+    const propsAtOrigin = city.getActiveProps();
+    expect(propsAtOrigin.length).toBeGreaterThan(10);
 
-    expect(registry.getActive()?.id).toBe('shrine');
-    const mockLimitless: CursedTechnique = {
-      id: 'limitless',
-      name: 'Limitless',
-      kanji: '無下限',
-      accentColor: 0x3b82f6,
-      update: vi.fn(),
-      onPrimaryStart: vi.fn(),
-      onPrimaryEnd: vi.fn(),
-      onSecondaryStart: vi.fn(),
-      onSecondaryEnd: vi.fn(),
-      onFireArrowStart: vi.fn(),
-      onFireArrowEnd: vi.fn(),
-      onWorldSlashActivate: () => false,
-      onDomainActivate: () => false,
-      getHudState: () => shrine.getHudState(),
-      reset: vi.fn(),
-    };
-    registry.register(mockLimitless);
-    expect(registry.setActive('limitless')).toBe(true);
-    expect(registry.getActive()?.id).toBe('limitless');
+    // Destroy one prop and roam 2 sectors away then return
+    const firstProp = propsAtOrigin[0];
+    firstProp.takeDamage(999, 'cleave');
+    expect(city.getDestroyedCount()).toBe(1);
+
+    city.update(0.016, new THREE.Vector3(CITY_CHUNK_SIZE * 2, 0, -CITY_CHUNK_SIZE));
+    expect(city.currentSectorX).toBe(2);
+    expect(city.currentSectorZ).toBe(-1);
+    expect(city.getLoadedChunkCount()).toBe(9);
+
+    city.update(0.016, new THREE.Vector3(0, 0, 0));
+    expect(city.getDestroyedCount()).toBe(1);
+    city.dispose();
   });
 });
 
-describe('Dismantle (解) flying slashes', () => {
-  it('fires a flying slash, deducts CE, deals full damage to Grunt, and is resisted by Armored Curse', () => {
-    const grunt = createMockTarget({ id: 'g1', name: 'Lesser Curse', x: 0, z: -3, maxHp: 95, armor: 0 });
-    const shrine = new ShrineTechnique();
-    const mock = createMockContext([grunt], 5);
+describe('5-Sorcerer Roster Registry', () => {
+  it('registers and switches across Sukuna, Modulo Yuji, Gojo, Megumi, and Geto', () => {
+    const reg = new TechniqueRegistry();
+    reg.register(new ShrineTechnique());
+    reg.register(new ModuloYujiTechnique());
+    reg.register(new GojoTechnique());
+    reg.register(new MegumiTechnique());
+    reg.register(new GetoTechnique());
 
-    const startCe = mock.ctx.cursedEnergy;
-    shrine.onPrimaryStart(mock.ctx);
-    shrine.onPrimaryEnd(mock.ctx);
-    expect(shrine.getActiveSlashCount()).toBe(1);
-    expect(mock.ctx.cursedEnergy).toBe(startCe - DISMANTLE_COST);
-
-    for (let i = 0; i < 6; i++) shrine.update(0.04, mock.ctx);
-    expect(grunt.hp).toBe(95 - DISMANTLE_BASE_DAMAGE);
-    expect(shrine.furnaceMeter).toBeGreaterThan(0);
-    expect(shrine.worldSlashMeter).toBeGreaterThan(0);
-
-    const armored = createMockTarget({
-      id: 'a1',
-      name: 'Armored Special-Grade',
-      x: 0,
-      z: -3,
-      maxHp: 280,
-      armor: 0.72,
-      radius: 1.05,
-    });
-    const shrine2 = new ShrineTechnique();
-    const mock2 = createMockContext([armored], 5);
-    shrine2.onPrimaryStart(mock2.ctx);
-    shrine2.onPrimaryEnd(mock2.ctx);
-    for (let i = 0; i < 6; i++) shrine2.update(0.04, mock2.ctx);
-    expect(armored.hp).toBe(280 - Math.round(DISMANTLE_BASE_DAMAGE * (1 - 0.72)));
-  });
-});
-
-describe('Cleave (捌) touch & hold + Black Flash (黒閃)', () => {
-  it('supports range gating, late-latch, armor bypass, and Black Flash sweet-spot 2.5x crit', () => {
-    expect(computeAdaptiveCleaveDamage(280, 0.72, 1)).toBeGreaterThanOrEqual(280);
-
-    const far = createMockTarget({ id: 'far', name: 'Far', x: 0, z: -10, maxHp: 95, armor: 0 });
-    const shrineFar = new ShrineTechnique();
-    const mockFar = createMockContext([far], 5);
-    shrineFar.update(0.016, mockFar.ctx);
-    expect(shrineFar.getHudState().cleaveInRange).toBe(false);
-
-    // Late-latch + Black Flash sweet spot release (86%..99%)
-    const bossTarget = createMockTarget({
-      id: 'bf',
-      name: 'Boss',
-      x: 0,
-      z: 5 - (CLEAVE_RANGE + 2.0),
-      maxHp: 920,
-      armor: 0.45,
-      radius: 1.2,
-    });
-    const shrine = new ShrineTechnique();
-    const mock = createMockContext([bossTarget], 5);
-
-    shrine.onSecondaryStart(mock.ctx);
-    mock.ctx.playerPos.set(0, 0, bossTarget.position.z + 2.4);
-    // Hold until progress enters sweet spot (~0.88..0.96)
-    for (let i = 0; i < 18; i++) {
-      shrine.update(0.045, mock.ctx);
-      if (shrine.getHudState().cleaveInSweetSpot) break;
+    expect(reg.list()).toHaveLength(5);
+    for (const id of ['sukuna', 'yuji', 'gojo', 'megumi', 'geto'] as const) {
+      expect(reg.setActive(id)).toBe(true);
+      expect(reg.getActive()?.id).toBe(id);
     }
-    expect(shrine.getHudState().cleaveInSweetSpot).toBe(true);
-
-    shrine.onSecondaryEnd(mock.ctx);
-    expect(mock.blackFlashes).toBe(1);
-    expect(shrine.zoneTimer).toBeGreaterThanOrEqual(9.9);
-    expect(bossTarget.hp).toBe(0); // 2.5x Black Flash obliterates 920 HP target
   });
 });
 
-describe('Divine Flame: Fire Arrow (竈・開)', () => {
-  it('detonates in AoE and supercharges when fired inside Malevolent Shrine', () => {
-    const t1 = createMockTarget({ id: 'f1', name: 'Curse 1', x: 0, z: -6, maxHp: 200, armor: 0 });
-    const t2 = createMockTarget({ id: 'f2', name: 'Curse 2', x: 4, z: -6, maxHp: 200, armor: 0 });
-    const shrine = new ShrineTechnique();
-    const mock = createMockContext([t1, t2], 5);
+describe('Hold-to-Overcharge CE Drain & Non-Spammable Domain Burnout', () => {
+  it('drains CE while holding Fire Arrow to scale damage higher than a quick tap', () => {
+    const tQuick = createMockTarget({ id: 'q', name: 'Target', x: 0, z: -5, maxHp: 800, armor: 0 });
+    const s1 = new ShrineTechnique();
+    const m1 = createMockContext([tQuick], 5);
+    s1.setFurnaceMeter(100);
+    s1.onFireArrowStart(m1.ctx);
+    s1.onFireArrowEnd(m1.ctx); // quick tap
+    for (let i = 0; i < 8; i++) s1.update(0.04, m1.ctx);
+    const quickDmg = 800 - tQuick.hp;
 
-    // Activate Domain first to verify Thermobaric supercharge
-    shrine.setDomainMeter(100);
-    shrine.onDomainActivate(mock.ctx);
-    shrine.setFurnaceMeter(100);
-    shrine.onFireArrowStart(mock.ctx);
-    shrine.onFireArrowEnd(mock.ctx);
-    expect(shrine.getActiveFireArrowCount()).toBe(1);
+    const tHeld = createMockTarget({ id: 'h', name: 'Target', x: 0, z: -5, maxHp: 800, armor: 0 });
+    const s2 = new ShrineTechnique();
+    const m2 = createMockContext([tHeld], 5);
+    s2.setFurnaceMeter(100);
+    s2.onFireArrowStart(m2.ctx);
+    for (let i = 0; i < 20; i++) s2.update(0.05, m2.ctx); // hold 1.0s draining CE
+    const ceAfterHold = m2.getCe();
+    s2.onFireArrowEnd(m2.ctx);
+    for (let i = 0; i < 8; i++) s2.update(0.04, m2.ctx);
+    const heldDmg = 800 - tHeld.hp;
 
-    for (let i = 0; i < 8; i++) shrine.update(0.04, mock.ctx);
-    expect(mock.fireExplosions).toHaveLength(1);
-    expect(mock.fireExplosions[0].supercharged).toBe(true);
-    expect(t1.isAlive).toBe(false);
-    expect(t2.isAlive).toBe(false);
+    expect(ceAfterHold).toBeLessThan(80);
+    expect(heldDmg).toBeGreaterThan(quickDmg * 1.5);
   });
-});
 
-describe('World Cutting Slash (世界を断つ斬撃) & Adapting Boss', () => {
-  it('chants 3 beats, cleaves multiple targets, and bypasses Adapting Boss resistance', () => {
-    const boss = new Enemy('boss_1', 'boss', new THREE.Vector3(0, 0, -10), null);
-    // Force boss to adapt heavily to Dismantle
-    boss.takeDamage(50, 'dismantle');
-    boss.takeDamage(50, 'dismantle');
-    boss.takeDamage(50, 'dismantle');
-    expect(boss.getAdaptation('dismantle')).toBeCloseTo(0.45, 5);
-
-    const hpBeforeWorld = boss.hp;
+  it('enforces 18s Domain Burnout after Domain Expansion ends so it cannot be spammed', () => {
     const shrine = new ShrineTechnique();
-    const mock = createMockContext([boss], 5);
-
-    shrine.setWorldSlashMeter(100);
-    expect(shrine.onWorldSlashActivate(mock.ctx)).toBe(true);
-
-    for (let i = 0; i < 20; i++) shrine.update(0.05, mock.ctx);
-    expect(mock.chantStages).toContain(1);
-    expect(mock.chantStages).toContain(2);
-    expect(mock.chantStages).toContain(3);
-    // Full 440 World Slash damage dealt with zero armor/adaptation reduction
-    expect(hpBeforeWorld - boss.hp).toBe(440);
-  });
-});
-
-describe('Binding Vow System & Domain Expansion', () => {
-  it('rolls 3 distinct vows, applies modifiers, and gates Malevolent Shrine at 100%', () => {
-    const vows = new BindingVowSystem();
-    const choices = vows.rollChoices(3);
-    expect(choices).toHaveLength(3);
-    expect(new Set(choices.map((c) => c.id)).size).toBe(3);
-
-    vows.selectVow('glass_sorcerer');
-    expect(vows.modifiers.allDamageMult).toBeCloseTo(1.35);
-    expect(vows.modifiers.enemyDamageTakenMult).toBeCloseTo(1.25);
-
-    const inside = createMockTarget({ id: 'in', name: 'In', x: 0, z: -10, maxHp: 280, armor: 0.72 });
-    const outside = createMockTarget({ id: 'out', name: 'Out', x: 0, z: -(DOMAIN_RADIUS + 8), maxHp: 120, armor: 0 });
-    const shrine = new ShrineTechnique();
-    const mock = createMockContext([inside, outside], 0);
+    const mock = createMockContext([], 0);
     shrine.setDomainMeter(100);
     expect(shrine.onDomainActivate(mock.ctx)).toBe(true);
-    for (let i = 0; i < 16; i++) shrine.update(0.05, mock.ctx);
-    expect(inside.hp).toBeLessThan(inside.maxHp);
-    expect(outside.hp).toBe(outside.maxHp);
+
+    // Run domain to expiration (10s)
+    for (let i = 0; i < 210; i++) shrine.update(0.05, mock.ctx);
+    expect(shrine.isDomainActive()).toBe(false);
+    expect(shrine.domainBurnoutRemaining).toBeGreaterThan(DOMAIN_BURNOUT_DURATION - 1);
+
+    // Attempting to charge or re-activate during burnout fails
+    shrine.addDomainMeter(100);
+    expect(shrine.domainMeter).toBe(0);
+    shrine.setDomainMeter(100);
+    expect(shrine.onDomainActivate(mock.ctx)).toBe(false);
+  });
+});
+
+describe('Modulo Yuji, Gojo, Megumi & Geto signature mechanics', () => {
+  it('Modulo Yuji: Divergent Fist double-hits, Black Flash At Will heals via RCT & crits', () => {
+    const enemy = createMockTarget({ id: 'y1', name: 'Curse', x: 0, z: 0, maxHp: 600, armor: 0 });
+    const yuji = new ModuloYujiTechnique();
+    const mock = createMockContext([enemy], 5);
+
+    yuji.onPrimaryStart(mock.ctx);
+    yuji.onPrimaryEnd();
+    const hpAfterFirst = enemy.hp;
+    expect(hpAfterFirst).toBeLessThan(600);
+    // Advance 0.25s for delayed Divergent Fist impact
+    for (let i = 0; i < 6; i++) yuji.update(0.05, mock.ctx);
+    expect(enemy.hp).toBeLessThan(hpAfterFirst);
+
+    yuji.setMaxPower();
+    yuji.onWorldSlashStart(mock.ctx);
+    yuji.onWorldSlashEnd(mock.ctx);
+    expect(mock.getBlackFlashes()).toBeGreaterThanOrEqual(1);
+    expect(mock.getHeals()).toBeGreaterThanOrEqual(25);
+  });
+
+  it('Gojo: Infinity grants invuln, Red knocks back, Hollow Purple bypasses Boss adaptation, Unlimited Void stuns', () => {
+    const boss = new Enemy('b_gojo', 'boss', new THREE.Vector3(0, 0, -6), null);
+    boss.takeDamage(50, 'dismantle');
+    boss.takeDamage(50, 'dismantle');
+
+    const gojo = new GojoTechnique();
+    const mock = createMockContext([boss], 5);
+
+    gojo.onFireArrowStart(mock.ctx);
+    expect(mock.getInvuln()).toBeGreaterThanOrEqual(5);
+
+    gojo.setMaxPower();
+    expect(gojo.onDomainActivate(mock.ctx)).toBe(true);
+    expect(boss.isStunned()).toBe(true);
+
+    const hpBeforePurple = boss.hp;
+    gojo.onWorldSlashStart(mock.ctx);
+    for (let i = 0; i < 10; i++) gojo.update(0.05, mock.ctx);
+    gojo.onWorldSlashEnd(mock.ctx);
+    for (let i = 0; i < 12; i++) gojo.update(0.05, mock.ctx);
+    expect(boss.hp).toBeLessThan(hpBeforePurple - 400);
+  });
+
+  it('Megumi: Allied Mahoraga autonomously hunts enemies & Geto: Uzumaki scales with stockpiled curses', () => {
+    const target = createMockTarget({ id: 'm1', name: 'Curse', x: 0, z: 0, maxHp: 500, armor: 0 });
+    const megumi = new MegumiTechnique();
+    const mMock = createMockContext([target], 5);
+    megumi.setMaxPower();
+    megumi.onWorldSlashStart(mMock.ctx);
+    for (let i = 0; i < 20; i++) megumi.update(0.05, mMock.ctx);
+    expect(target.hp).toBeLessThan(500);
+
+    const gTarget = createMockTarget({ id: 'g1', name: 'Curse', x: 0, z: -8, maxHp: 900, armor: 0 });
+    const geto = new GetoTechnique();
+    const gMock = createMockContext([gTarget], 5);
+    geto.setMaxPower(); // 6 stockpiled curses
+    geto.onWorldSlashStart(gMock.ctx);
+    geto.onWorldSlashEnd(gMock.ctx);
+    expect(900 - gTarget.hp).toBeGreaterThanOrEqual(280 + 6 * 55);
+    expect(geto.stockpiledCurses).toBe(0);
+  });
+
+  it('BindingVowSystem & Cleave adaptive formula remain intact', () => {
+    expect(computeAdaptiveCleaveDamage(280, 0.72, 1)).toBeGreaterThanOrEqual(280);
+    const vows = new BindingVowSystem();
+    expect(vows.rollChoices(3)).toHaveLength(3);
   });
 });

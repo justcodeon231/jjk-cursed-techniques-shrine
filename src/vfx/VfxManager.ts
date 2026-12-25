@@ -377,6 +377,7 @@ export class VfxManager implements TechniqueVfxHooks {
   public spawnFireArrowMesh(
     origin: THREE.Vector3,
     direction: THREE.Vector3,
+    scale = 1,
   ): { id: number; update(pos: THREE.Vector3, dir: THREE.Vector3): void; remove(): void } {
     const id = this.nextSlashId++;
     const group = new THREE.Group();
@@ -403,6 +404,7 @@ export class VfxManager implements TechniqueVfxHooks {
     aura.scale.set(0.85, 0.85, 2.2);
 
     group.add(shaft, tip, aura);
+    group.scale.setScalar(scale);
     const align = (pos: THREE.Vector3, dir: THREE.Vector3) => {
       group.position.copy(pos);
       group.lookAt(pos.clone().add(dir));
@@ -421,8 +423,106 @@ export class VfxManager implements TechniqueVfxHooks {
     };
   }
 
+  public spawnEnergyOrbMesh(
+    origin: THREE.Vector3,
+    colorHex: number,
+    coreHex: number,
+    radius: number,
+  ): { id: number; update(pos: THREE.Vector3, scale?: number): void; remove(): void } {
+    const id = this.nextSlashId++;
+    const group = new THREE.Group();
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: coreHex,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outer = new THREE.Mesh(new THREE.SphereGeometry(radius, 14, 14), outerMat);
+    const core = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.56, 12, 12), coreMat);
+    group.add(outer, core);
+    group.position.copy(origin);
+    this.scene.add(group);
+
+    return {
+      id,
+      update: (pos: THREE.Vector3, scale = 1) => {
+        group.position.copy(pos);
+        group.scale.setScalar(scale);
+      },
+      remove: () => {
+        this.scene.remove(group);
+        outer.geometry.dispose();
+        core.geometry.dispose();
+        outerMat.dispose();
+        coreMat.dispose();
+      },
+    };
+  }
+
+  public spawnEnergyBeam(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    length: number,
+    width: number,
+    colorHex: number,
+    coreHex = 0xffffff,
+    duration = 0.28,
+  ): void {
+    const group = new THREE.Group();
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: coreHex,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const cylOuter = new THREE.Mesh(new THREE.CylinderGeometry(width * 0.45, width * 0.45, length, 10), outerMat);
+    cylOuter.rotation.x = Math.PI / 2;
+    cylOuter.position.z = length * 0.5;
+    const cylCore = new THREE.Mesh(new THREE.CylinderGeometry(width * 0.2, width * 0.2, length, 8), coreMat);
+    cylCore.rotation.x = Math.PI / 2;
+    cylCore.position.z = length * 0.5;
+    group.add(cylOuter, cylCore);
+    group.position.copy(origin);
+    group.lookAt(origin.clone().add(direction));
+    this.scene.add(group);
+    this.transientSlashes.push({ group, life: 0, maxLife: duration });
+  }
+
+  public spawnShockwaveRing(center: THREE.Vector3, maxRadius: number, colorHex: number): void {
+    const group = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(maxRadius * 0.45, maxRadius * 0.65, 32), mat);
+    ring.rotation.x = -Math.PI / 2;
+    group.add(ring);
+    group.position.set(center.x, 0.12, center.z);
+    this.scene.add(group);
+    this.transientSlashes.push({ group, life: 0, maxLife: 0.32 });
+  }
+
   public spawnFireExplosion(center: THREE.Vector3, radius: number, supercharged: boolean): void {
-    // Towering thermobaric flame pillar
     const group = new THREE.Group();
     const pillarMat = new THREE.MeshBasicMaterial({
       color: supercharged ? 0xfff0c2 : 0xff6a1a,
@@ -442,7 +542,6 @@ export class VfxManager implements TechniqueVfxHooks {
     this.scene.add(group);
     this.transientSlashes.push({ group, life: 0, maxLife: supercharged ? 0.68 : 0.48 });
 
-    // Expanding fiery ember burst
     this.spawnHitSparks(center, 0xff6a1a, supercharged ? 36 : 24);
     this.spawnHitSparks(center, 0xffe08a, 14);
   }
@@ -452,6 +551,7 @@ export class VfxManager implements TechniqueVfxHooks {
     origin: THREE.Vector3,
     direction: THREE.Vector3,
     progress: number,
+    colorHex = 0xff2647,
   ): void {
     if (!active) {
       this.worldTelegraph.visible = false;
@@ -461,7 +561,7 @@ export class VfxManager implements TechniqueVfxHooks {
     this.worldTelegraph.position.copy(origin);
     this.worldTelegraph.lookAt(origin.clone().add(direction));
     this.worldTelegraph.scale.set(0.35 + progress * 2.2, 1, 1);
-    this.worldTelegraphMat.color.setHex(progress > 0.7 ? 0xffffff : 0xff2647);
+    this.worldTelegraphMat.color.setHex(progress > 0.7 ? 0xffffff : colorHex);
     this.worldTelegraphMat.opacity = 0.35 + progress * 0.6;
   }
 
@@ -505,7 +605,6 @@ export class VfxManager implements TechniqueVfxHooks {
   }
 
   public spawnBlackFlash(pos: THREE.Vector3): void {
-    // Stark black-and-scarlet jagged lightning shards
     this.spawnHitSparks(pos, 0x050508, 16);
     this.spawnHitSparks(pos, 0xff1138, 22);
     this.spawnHitSparks(pos, 0xffffff, 8);
@@ -517,6 +616,7 @@ export class VfxManager implements TechniqueVfxHooks {
     progress: number,
     handPos: THREE.Vector3,
     inSweetSpot = false,
+    colorHex = 0xff2647,
   ): void {
     if (!active || !target || !target.isAlive) {
       this.cleaveGroup.visible = false;
@@ -557,7 +657,7 @@ export class VfxManager implements TechniqueVfxHooks {
     }
 
     posAttr.needsUpdate = true;
-    this.cleaveLineMat.color.setHex(inSweetSpot ? 0xdfb15b : progress > 0.8 ? 0xffffff : 0xff2647);
+    this.cleaveLineMat.color.setHex(inSweetSpot ? 0xdfb15b : progress > 0.8 ? 0xffffff : colorHex);
     this.cleaveLineMat.opacity = 0.55 + progress * 0.45;
 
     this.cleavePalmOrb.position.copy(handPos);
@@ -610,16 +710,24 @@ export class VfxManager implements TechniqueVfxHooks {
     }
   }
 
-  public spawnDomainMonument(center: THREE.Vector3, _radius: number): void {
+  public spawnDomainMonument(center: THREE.Vector3, _radius: number, colorHex = 0xff2647): void {
     this.shrineGroup.position.set(center.x, -10.5, center.z - 8.5);
     this.shrineTargetY = 0;
     this.shrineGroup.visible = true;
 
     this.shrineRing.position.set(center.x, 0.08, center.z);
+    if (this.shrineRing.material instanceof THREE.MeshBasicMaterial) {
+      this.shrineRing.material.color.setHex(colorHex);
+    }
     this.shrineRing.visible = true;
   }
 
-  public updateDomainVisuals(active: boolean, remaining: number, _totalDuration: number): void {
+  public updateDomainVisuals(
+    active: boolean,
+    remaining: number,
+    _totalDuration: number,
+    fogHex?: number,
+  ): void {
     const fog = this.scene.fog as THREE.FogExp2 | null;
     if (active) {
       this.shrineGroup.position.y = THREE.MathUtils.lerp(
@@ -630,7 +738,9 @@ export class VfxManager implements TechniqueVfxHooks {
       if (this.shrineRing.material instanceof THREE.MeshBasicMaterial) {
         this.shrineRing.material.opacity = 0.55 + Math.sin(performance.now() * 0.008) * 0.22;
       }
-      if (fog) fog.color.lerp(this.domainFogColor, 0.05);
+      if (fog) {
+        fog.color.lerp(fogHex !== undefined ? new THREE.Color(fogHex) : this.domainFogColor, 0.05);
+      }
       this.domainVignetteEl?.classList.add('active');
       if (remaining < 1.2) this.shrineTargetY = -10;
     } else {
@@ -650,6 +760,7 @@ export class VfxManager implements TechniqueVfxHooks {
     center: THREE.Vector3,
     radius: number,
     targetPos?: THREE.Vector3,
+    colorHex = 0xff2647,
   ): void {
     const pos = targetPos
       ? targetPos.clone()
@@ -661,7 +772,7 @@ export class VfxManager implements TechniqueVfxHooks {
 
     const group = new THREE.Group();
     const mat = new THREE.MeshBasicMaterial({
-      color: Math.random() > 0.35 ? 0xff2647 : 0xffffff,
+      color: Math.random() > 0.35 ? colorHex : 0xffffff,
       transparent: true,
       opacity: 0.92,
       side: THREE.DoubleSide,
@@ -714,8 +825,17 @@ export class VfxManager implements TechniqueVfxHooks {
     }
   }
 
-  public triggerDomainBanner(show: boolean): void {
-    this.domainBannerEl?.classList.toggle('show', show);
+  public triggerDomainBanner(show: boolean, jpText?: string, enText?: string): void {
+    if (!this.domainBannerEl) return;
+    if (jpText) {
+      const jpEl = this.domainBannerEl.querySelector('.domain-banner-jp');
+      if (jpEl) jpEl.textContent = jpText;
+    }
+    if (enText) {
+      const enEl = this.domainBannerEl.querySelector('.domain-banner-en');
+      if (enEl) enEl.textContent = enText;
+    }
+    this.domainBannerEl.classList.toggle('show', show);
     if (show) {
       window.setTimeout(() => {
         this.domainBannerEl?.classList.remove('show');
@@ -723,18 +843,22 @@ export class VfxManager implements TechniqueVfxHooks {
     }
   }
 
-  public triggerChantBanner(stage: number): void {
+  public triggerChantBanner(stage: number, customText?: string): void {
     if (!this.chantBannerEl) return;
     if (stage <= 0) {
       this.chantBannerEl.classList.remove('show');
       return;
     }
-    const lines = [
-      '龍鱗 — SCALE OF THE DRAGON',
-      '反発 — RECOIL',
-      '番の流星 — TWIN METEORS',
-    ];
-    this.chantBannerEl.textContent = lines[Math.min(2, stage - 1)];
+    if (customText) {
+      this.chantBannerEl.textContent = customText;
+    } else {
+      const lines = [
+        '龍鱗 — SCALE OF THE DRAGON',
+        '反発 — RECOIL',
+        '番の流星 — TWIN METEORS',
+      ];
+      this.chantBannerEl.textContent = lines[Math.min(2, stage - 1)];
+    }
     this.chantBannerEl.classList.add('show');
   }
 

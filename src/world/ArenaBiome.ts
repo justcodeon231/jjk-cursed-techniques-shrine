@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { CombatTarget, DamageResult, DamageSource } from '../techniques/CursedTechnique';
+import { InfiniteCityscape } from './InfiniteCityscape';
 
-export type ArenaId = 'forest' | 'savanna' | 'shibuya';
+export type ArenaId = 'cityscape' | 'forest' | 'savanna' | 'shibuya';
 
 export interface ArenaMeta {
   id: ArenaId;
@@ -10,9 +11,19 @@ export interface ArenaMeta {
   subtitle: string;
   baseFogHex: number;
   baseSkyHex: number;
+  isInfinite: boolean;
 }
 
 export const ARENA_METAS: Record<ArenaId, ArenaMeta> = {
+  cityscape: {
+    id: 'cityscape',
+    name: 'Endless City',
+    kanji: '無限都市',
+    subtitle: 'Ever-expanding destructible metropolis',
+    baseFogHex: 0x0a0b14,
+    baseSkyHex: 0x070810,
+    isInfinite: true,
+  },
   forest: {
     id: 'forest',
     name: 'Cursed Forest',
@@ -20,6 +31,7 @@ export const ARENA_METAS: Record<ArenaId, ArenaMeta> = {
     subtitle: 'Moonlit cedar grove & ancient torii',
     baseFogHex: 0x0a1319,
     baseSkyHex: 0x071017,
+    isInfinite: false,
   },
   savanna: {
     id: 'savanna',
@@ -28,6 +40,7 @@ export const ARENA_METAS: Record<ArenaId, ArenaMeta> = {
     subtitle: 'Golden acacia plains & boulders',
     baseFogHex: 0x2a1810,
     baseSkyHex: 0x22120b,
+    isInfinite: false,
   },
   shibuya: {
     id: 'shibuya',
@@ -36,6 +49,7 @@ export const ARENA_METAS: Record<ArenaId, ArenaMeta> = {
     subtitle: 'Rain-slicked intersection & pillars',
     baseFogHex: 0x0b0a12,
     baseSkyHex: 0x08070d,
+    isInfinite: false,
   },
 };
 
@@ -258,14 +272,15 @@ export class DestructibleProp implements CombatTarget {
  */
 export class ArenaManager {
   public readonly halfSize = 34;
-  public currentArena: ArenaId = 'forest';
+  public currentArena: ArenaId = 'cityscape';
   public props: DestructibleProp[] = [];
+  public cityscape: InfiniteCityscape | null = null;
 
   private readonly root = new THREE.Group();
   private ambientMotes: THREE.Points | null = null;
   private moteTime = 0;
 
-  constructor(private readonly scene: THREE.Scene, initialArena: ArenaId = 'forest') {
+  constructor(private readonly scene: THREE.Scene, initialArena: ArenaId = 'cityscape') {
     this.scene.add(this.root);
     this.loadArena(initialArena);
   }
@@ -274,15 +289,34 @@ export class ArenaManager {
     return ARENA_METAS[this.currentArena];
   }
 
+  public isInfinite(): boolean {
+    return ARENA_METAS[this.currentArena].isInfinite;
+  }
+
+  public getActiveProps(): CombatTarget[] {
+    if (this.cityscape) return this.cityscape.getActiveProps();
+    return this.props;
+  }
+
+  public getSectorLabel(): string | null {
+    if (!this.cityscape) return null;
+    return `BLK ${this.cityscape.currentSectorX},${this.cityscape.currentSectorZ}`;
+  }
+
   public loadArena(arenaId: ArenaId): void {
     this.currentArena = arenaId;
     this.clearCurrent();
 
     const meta = ARENA_METAS[arenaId];
     this.scene.background = new THREE.Color(meta.baseSkyHex);
-    this.scene.fog = new THREE.FogExp2(meta.baseFogHex, arenaId === 'savanna' ? 0.0115 : 0.0145);
+    this.scene.fog = new THREE.FogExp2(
+      meta.baseFogHex,
+      arenaId === 'savanna' ? 0.0115 : arenaId === 'cityscape' ? 0.016 : 0.0145,
+    );
 
-    if (arenaId === 'forest') {
+    if (arenaId === 'cityscape') {
+      this.buildCityscape();
+    } else if (arenaId === 'forest') {
       this.buildForest();
     } else if (arenaId === 'savanna') {
       this.buildSavanna();
@@ -292,12 +326,31 @@ export class ArenaManager {
   }
 
   private clearCurrent(): void {
+    if (this.cityscape) {
+      this.cityscape.dispose();
+      this.cityscape = null;
+    }
     while (this.root.children.length > 0) {
       const child = this.root.children[0];
       this.root.remove(child);
     }
     this.props = [];
     this.ambientMotes = null;
+  }
+
+  private buildCityscape(): void {
+    const hemi = new THREE.HemisphereLight(0x4a5980, 0x160a10, 0.84);
+    const moon = new THREE.DirectionalLight(0xcbe0ff, 1.05);
+    moon.position.set(24, 42, 18);
+    moon.castShadow = true;
+    moon.shadow.mapSize.set(1024, 1024);
+    const rim = new THREE.DirectionalLight(0xdc143c, 0.52);
+    rim.position.set(-22, 14, -24);
+    this.root.add(hemi, moon, rim);
+
+    this.cityscape = new InfiniteCityscape(false);
+    this.root.add(this.cityscape.root);
+    this.addFloatingMotes(0xff4765, 65);
   }
 
   private makeGroundTexture(kind: ArenaId): THREE.CanvasTexture {
@@ -615,19 +668,27 @@ export class ArenaManager {
   }
 
   public resetProps(): void {
-    for (const p of this.props) {
-      p.reset();
+    if (this.cityscape) {
+      this.cityscape.resetDestroyed();
+    } else {
+      for (const p of this.props) p.reset();
     }
   }
 
-  public update(dt: number): void {
-    for (const p of this.props) {
-      p.update(dt);
+  public update(dt: number, playerPos?: THREE.Vector3): void {
+    if (this.cityscape && playerPos) {
+      this.cityscape.update(dt, playerPos);
+    } else {
+      for (const p of this.props) p.update(dt);
     }
     if (this.ambientMotes) {
       this.moteTime += dt;
+      if (playerPos && this.cityscape) {
+        this.ambientMotes.position.set(playerPos.x, Math.sin(this.moteTime * 0.8) * 0.25, playerPos.z);
+      } else {
+        this.ambientMotes.position.y = Math.sin(this.moteTime * 0.8) * 0.25;
+      }
       this.ambientMotes.rotation.y = this.moteTime * 0.025;
-      this.ambientMotes.position.y = Math.sin(this.moteTime * 0.8) * 0.25;
     }
   }
 }

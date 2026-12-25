@@ -121,10 +121,19 @@ export class Enemy implements CombatTarget {
   private readonly bodyMat: THREE.MeshStandardMaterial;
   private readonly telegraphRing: THREE.Mesh | null = null;
   private readonly adaptWheel: THREE.Group | null = null;
+  private readonly limbs: THREE.Object3D[] = [];
   private adaptWheelTargetRot = 0;
 
-  /** Per-DamageSource adaptation resistance (0..0.75) for Adapting Boss */
   private readonly adaptation = new Map<DamageSource, number>();
+
+  // Physics ragdoll, knockback, stagger, stun & vulnerability states
+  private readonly knockbackVel = new THREE.Vector3();
+  private readonly ragdollSpin = new THREE.Vector3();
+  public ragdollDeathTimer = 0;
+  private staggerTilt = 0;
+  private stunTimer = 0;
+  private vulnMult = 1;
+  private vulnTimer = 0;
 
   private pinned = false;
   private flashTimer = 0;
@@ -165,7 +174,6 @@ export class Enemy implements CombatTarget {
     const accentMat = new THREE.MeshBasicMaterial({ color: this.stats.accentColor });
 
     if (kind === 'boss') {
-      // Towering Mahoraga-inspired Adapting General + rotating 8-spoked Golden Wheel
       const torso = new THREE.Mesh(new THREE.BoxGeometry(1.65, 2.1, 1.15), this.bodyMat);
       torso.position.y = 2.05;
       torso.castShadow = true;
@@ -176,14 +184,12 @@ export class Enemy implements CombatTarget {
       sash.position.y = 0.75;
       const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), this.bodyMat);
       head.position.y = 3.45;
-      const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.22, 0.15), this.bodyMat);
-      wingL.position.set(-0.75, 3.5, 0.1);
-      wingL.rotation.z = 0.45;
-      const wingR = wingL.clone();
-      wingR.position.x = 0.75;
-      wingR.rotation.z = -0.45;
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.8, 0.45), this.bodyMat);
+      armL.position.set(-1.15, 2.0, 0);
+      const armR = armL.clone();
+      armR.position.x = 1.15;
+      this.limbs.push(armL, armR);
 
-      // Rotating Golden 8-Spoke Adaptation Wheel
       const wheel = new THREE.Group();
       wheel.position.set(0, 4.45, -0.3);
       const goldMat = new THREE.MeshStandardMaterial({
@@ -192,16 +198,12 @@ export class Enemy implements CombatTarget {
         metalness: 0.75,
         roughness: 0.25,
       });
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.08, 8, 24), goldMat);
-      wheel.add(rim);
+      wheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.08, 8, 24), goldMat));
       for (let i = 0; i < 8; i++) {
         const angle = (i / 8) * Math.PI * 2;
         const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.05, 6), goldMat);
         spoke.rotation.z = angle;
         wheel.add(spoke);
-        const orb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), goldMat);
-        orb.position.set(Math.cos(angle) * 1.05, Math.sin(angle) * 1.05, 0);
-        wheel.add(orb);
       }
       this.adaptWheel = wheel;
 
@@ -218,8 +220,7 @@ export class Enemy implements CombatTarget {
       ring.position.y = 0.05;
       ring.visible = false;
       this.telegraphRing = ring;
-
-      this.group.add(torso, sash, head, wingL, wingR, wheel, ring);
+      this.group.add(torso, sash, head, armL, armR, wheel, ring);
     } else if (kind === 'armored' || kind === 'armored_dummy') {
       const torso = new THREE.Mesh(
         new THREE.BoxGeometry(this.radius * 1.4, this.height * 0.62, this.radius * 1.1),
@@ -227,12 +228,11 @@ export class Enemy implements CombatTarget {
       );
       torso.position.y = this.height * 0.52;
       torso.castShadow = true;
-      const pauldrons = new THREE.Mesh(
-        new THREE.BoxGeometry(this.radius * 2.05, 0.48, this.radius * 1.25),
-        this.bodyMat,
-      );
-      pauldrons.position.y = this.height * 0.74;
-      pauldrons.castShadow = true;
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.35, 0.36), this.bodyMat);
+      armL.position.set(-this.radius * 0.95, this.height * 0.48, 0);
+      const armR = armL.clone();
+      armR.position.x = this.radius * 0.95;
+      this.limbs.push(armL, armR);
       const plateTrim = new THREE.Mesh(
         new THREE.BoxGeometry(this.radius * 1.48, 0.14, this.radius * 1.18),
         accentMat,
@@ -242,7 +242,7 @@ export class Enemy implements CombatTarget {
       helm.position.y = this.height * 0.92;
       const eye = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.25), accentMat);
       eye.position.set(0, this.height * 0.92, 0.34);
-      this.group.add(torso, pauldrons, plateTrim, helm, eye);
+      this.group.add(torso, armL, armR, plateTrim, helm, eye);
 
       if (!this.isDummy) {
         const ring = new THREE.Mesh(
@@ -268,7 +268,12 @@ export class Enemy implements CombatTarget {
       head.position.set(0, 1.7, 0.15);
       const visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.18), accentMat);
       visor.position.set(0, 1.72, 0.38);
-      this.group.add(body, head, visor);
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.95, 0.2), this.bodyMat);
+      armL.position.set(-0.48, 1.1, 0);
+      const armR = armL.clone();
+      armR.position.x = 0.48;
+      this.limbs.push(armL, armR);
+      this.group.add(body, head, visor, armL, armR);
     } else if (kind === 'dummy') {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 2.0, 8), this.bodyMat);
       post.position.y = 1.0;
@@ -284,9 +289,14 @@ export class Enemy implements CombatTarget {
       const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 0.85, 6, 8), this.bodyMat);
       body.position.y = 0.95;
       body.castShadow = true;
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.85, 0.22), this.bodyMat);
+      armL.position.set(-0.52, 1.05, 0);
+      const armR = armL.clone();
+      armR.position.x = 0.52;
+      this.limbs.push(armL, armR);
       const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.11, 0.22), accentMat);
       eyes.position.set(0, 1.45, 0.34);
-      this.group.add(body, eyes);
+      this.group.add(body, armL, armR, eyes);
     }
 
     if (labelsContainer) {
@@ -313,8 +323,49 @@ export class Enemy implements CombatTarget {
     return this.adaptation.get(source) ?? 0;
   }
 
+  public isStunned(): boolean {
+    return this.stunTimer > 0;
+  }
+
+  public applyPull(center: THREE.Vector3, strength: number, dt: number): void {
+    if (!this.isAlive || this.isDummy) return;
+    const toCenter = new THREE.Vector3(center.x - this.position.x, 0, center.z - this.position.z);
+    const dist = toCenter.length();
+    if (dist > 0.5) {
+      toCenter.divideScalar(dist);
+      this.position.addScaledVector(toCenter, strength * dt);
+      this.staggerTilt = Math.min(0.45, this.staggerTilt + dt * 2.4);
+    }
+  }
+
+  public applyKnockback(direction: THREE.Vector3, force: number): void {
+    if (this.isDummy) {
+      this.staggerTilt = 0.55;
+      return;
+    }
+    const dir = direction.clone().setY(0);
+    if (dir.lengthSq() < 0.001) dir.set(0, 0, -1);
+    dir.normalize();
+    const massScale = this.isBoss ? 0.45 : this.armor > 0.5 ? 0.65 : 1.0;
+    this.knockbackVel.set(dir.x * force * massScale, Math.min(11, force * 0.42 * massScale), dir.z * force * massScale);
+    this.ragdollSpin.set((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 7);
+    this.staggerTilt = 0.65;
+  }
+
+  public applyStun(durationSec: number): void {
+    if (!this.isAlive) return;
+    this.stunTimer = Math.max(this.stunTimer, durationSec);
+    if (this.telegraphRing) this.telegraphRing.visible = false;
+    this.telegraphTimer = 0;
+  }
+
+  public setDamageVuln(multiplier: number, durationSec: number): void {
+    this.vulnMult = Math.max(this.vulnMult, multiplier);
+    this.vulnTimer = Math.max(this.vulnTimer, durationSec);
+  }
+
   public isTelegraphingNear(playerPos: THREE.Vector3): boolean {
-    if (!this.isAlive || this.isDummy) return false;
+    if (!this.isAlive || this.isDummy || this.stunTimer > 0) return false;
     const dist = Math.hypot(playerPos.x - this.position.x, playerPos.z - this.position.z);
     if (this.telegraphTimer > 0 && this.telegraphTimer < 0.32 && dist <= this.stats.attackRange + 1.2) {
       return true;
@@ -333,12 +384,11 @@ export class Enemy implements CombatTarget {
   public takeDamage(rawAmount: number, source: DamageSource): DamageResult {
     if (!this.isAlive) return { dealt: 0, killed: false, resisted: false };
 
-    let dealt = rawAmount;
+    let dealt = Math.round(rawAmount * (this.vulnTimer > 0 ? this.vulnMult : 1));
     let resisted = false;
     let adapted = false;
     let adaptationPct = 0;
 
-    // World Cutting Slash ignores BOTH armor AND Boss Adaptation completely!
     if (source !== 'world_slash') {
       if (source === 'dismantle' && this.armor > 0) {
         dealt = Math.max(1, Math.round(dealt * (1 - this.armor)));
@@ -352,7 +402,6 @@ export class Enemy implements CombatTarget {
           adapted = true;
           adaptationPct = Math.round(currentAdapt * 100);
         }
-        // Turn the Adaptation Wheel after taking hits from the same technique
         const step = source === 'dismantle' ? 0.15 : 0.25;
         const nextAdapt = Math.min(0.75, currentAdapt + step);
         if (nextAdapt > currentAdapt) {
@@ -367,6 +416,7 @@ export class Enemy implements CombatTarget {
 
     this.hp = Math.max(0, this.hp - dealt);
     this.flashTimer = source === 'cleave' || source === 'world_slash' ? 0.18 : 0.11;
+    this.staggerTilt = Math.min(0.55, this.staggerTilt + 0.26);
 
     if (this.labelFillEl) {
       this.labelFillEl.style.width = `${Math.round((this.hp / this.maxHp) * 100)}%`;
@@ -375,12 +425,30 @@ export class Enemy implements CombatTarget {
     if (this.hp <= 0) {
       this.isAlive = false;
       this.pinned = false;
-      this.group.visible = false;
       if (this.labelEl) this.labelEl.style.display = 'none';
-      if (this.isDummy) this.respawnTimer = 2.8;
+      if (this.isDummy) {
+        this.group.visible = false;
+        this.respawnTimer = 2.8;
+      } else {
+        // Trigger physics ragdoll death tumble for 1.25s before despawning!
+        this.ragdollDeathTimer = 1.25;
+        if (this.knockbackVel.lengthSq() < 12) {
+          const angle = Math.random() * Math.PI * 2;
+          this.knockbackVel.set(Math.cos(angle) * 8.5, 5.5, Math.sin(angle) * 8.5);
+        }
+        this.ragdollSpin.set(
+          (Math.random() - 0.5) * 12,
+          (Math.random() - 0.5) * 10,
+          (Math.random() - 0.5) * 12,
+        );
+      }
       return { dealt, killed: true, resisted, adapted, adaptationPct };
     }
     return { dealt, killed: false, resisted, adapted, adaptationPct };
+  }
+
+  public isReadyToRemove(): boolean {
+    return !this.isAlive && !this.isDummy && this.ragdollDeathTimer <= 0;
   }
 
   public update(
@@ -388,7 +456,9 @@ export class Enemy implements CombatTarget {
     playerPos: THREE.Vector3,
     arenaHalfSize: number,
     onAttackPlayer: (dmg: number) => void,
+    isInfiniteArena = false,
   ): void {
+    // Ragdoll death tumble physics
     if (!this.isAlive) {
       if (this.isDummy && this.respawnTimer > 0) {
         this.respawnTimer -= dt;
@@ -397,15 +467,60 @@ export class Enemy implements CombatTarget {
           this.isAlive = true;
           this.position.copy(this.spawnOrigin);
           this.group.position.copy(this.position);
+          this.group.rotation.set(0, 0, 0);
           this.group.visible = true;
           if (this.labelEl) this.labelEl.style.display = 'flex';
           if (this.labelFillEl) this.labelFillEl.style.width = '100%';
         }
+      } else if (this.ragdollDeathTimer > 0) {
+        this.ragdollDeathTimer -= dt;
+        this.knockbackVel.y -= 24 * dt;
+        this.position.addScaledVector(this.knockbackVel, dt);
+        if (this.position.y < 0.3) {
+          this.position.y = 0.3;
+          this.knockbackVel.y *= -0.35;
+          this.knockbackVel.x *= 0.72;
+          this.knockbackVel.z *= 0.72;
+        }
+        this.group.position.copy(this.position);
+        this.group.rotation.x += this.ragdollSpin.x * dt;
+        this.group.rotation.y += this.ragdollSpin.y * dt;
+        this.group.rotation.z += this.ragdollSpin.z * dt;
+        const scale = Math.max(0.05, Math.min(1, this.ragdollDeathTimer / 0.35));
+        this.group.scale.setScalar(scale);
       }
       return;
     }
 
-    this.bobPhase += dt * (this.pinned ? 18 : 3.4);
+    this.bobPhase += dt * (this.pinned ? 18 : 6.2);
+    this.stunTimer = Math.max(0, this.stunTimer - dt);
+    this.vulnTimer = Math.max(0, this.vulnTimer - dt);
+    if (this.vulnTimer <= 0) this.vulnMult = 1;
+    this.staggerTilt = Math.max(0, this.staggerTilt - dt * 2.6);
+
+    // Live knockback physics (from Gojo Red, Divergent Fist, Fire Arrow, etc.)
+    if (this.knockbackVel.lengthSq() > 0.25) {
+      this.knockbackVel.y -= 24 * dt;
+      this.position.addScaledVector(this.knockbackVel, dt);
+      if (this.position.y <= 0) {
+        this.position.y = 0;
+        this.knockbackVel.y = 0;
+        this.knockbackVel.x *= Math.max(0, 1 - dt * 8);
+        this.knockbackVel.z *= Math.max(0, 1 - dt * 8);
+      }
+      this.group.rotation.x = THREE.MathUtils.lerp(this.group.rotation.x, -this.staggerTilt, 0.25);
+    } else {
+      this.position.y = 0;
+      this.group.rotation.x = THREE.MathUtils.lerp(this.group.rotation.x, -this.staggerTilt * 0.7, 0.2);
+      this.group.rotation.z = THREE.MathUtils.lerp(this.group.rotation.z, 0, 0.2);
+    }
+
+    // Animated limbs
+    if (!this.isDummy && this.stunTimer <= 0 && !this.pinned) {
+      const swing = Math.sin(this.bobPhase) * 0.55;
+      if (this.limbs[0]) this.limbs[0].rotation.x = swing;
+      if (this.limbs[1]) this.limbs[1].rotation.x = -swing;
+    }
 
     if (this.adaptWheel) {
       this.adaptWheel.rotation.z = THREE.MathUtils.lerp(
@@ -418,13 +533,15 @@ export class Enemy implements CombatTarget {
     if (this.flashTimer > 0) {
       this.flashTimer -= dt;
       this.bodyMat.emissive.setHex(this.flashTimer > 0 ? 0x8f152a : 0x000000);
+    } else if (this.stunTimer > 0) {
+      this.bodyMat.emissive.setHex(0x1f4b7a);
     } else if (this.pinned) {
       this.bodyMat.emissive.setHex(0x4a0915);
     } else {
       this.bodyMat.emissive.setHex(0x000000);
     }
 
-    if (!this.isDummy && !this.pinned) {
+    if (!this.isDummy && !this.pinned && this.stunTimer <= 0 && this.knockbackVel.lengthSq() < 2) {
       const toPlayer = new THREE.Vector3(
         playerPos.x - this.position.x,
         0,
@@ -468,14 +585,16 @@ export class Enemy implements CombatTarget {
         }
       }
 
-      const lim = arenaHalfSize - 1.5;
-      this.position.x = Math.max(-lim, Math.min(lim, this.position.x));
-      this.position.z = Math.max(-lim, Math.min(lim, this.position.z));
+      if (!isInfiniteArena) {
+        const lim = arenaHalfSize - 1.5;
+        this.position.x = Math.max(-lim, Math.min(lim, this.position.x));
+        this.position.z = Math.max(-lim, Math.min(lim, this.position.z));
+      }
     }
 
     this.group.position.set(
       this.position.x + (this.pinned ? (Math.random() - 0.5) * 0.09 : 0),
-      this.position.y + Math.sin(this.bobPhase) * (this.isDummy ? 0 : 0.04),
+      this.position.y + (this.position.y === 0 ? Math.sin(this.bobPhase) * (this.isDummy ? 0 : 0.04) : 0),
       this.position.z + (this.pinned ? (Math.random() - 0.5) * 0.09 : 0),
     );
   }

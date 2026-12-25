@@ -7,8 +7,13 @@ import { BindingVowSystem, type BindingVow } from '../systems/BindingVows';
 import {
   TechniqueRegistry,
   type CombatTarget,
+  type SorcererId,
   type TechniqueContext,
 } from '../techniques/CursedTechnique';
+import { GetoTechnique } from '../techniques/GetoTechnique';
+import { GojoTechnique } from '../techniques/GojoTechnique';
+import { MegumiTechnique } from '../techniques/MegumiTechnique';
+import { ModuloYujiTechnique } from '../techniques/ModuloYujiTechnique';
 import { ShrineTechnique } from '../techniques/ShrineTechnique';
 import { VfxManager } from '../vfx/VfxManager';
 import { ArenaManager, type ArenaId } from '../world/ArenaBiome';
@@ -19,8 +24,17 @@ import { TouchControls } from './TouchControls';
 export type GameMode = 'survival' | 'sandbox';
 type GameState = 'title' | 'playing' | 'paused' | 'vow' | 'gameover';
 
-const RETICLE_ARC_LEN = 226.19; // 2 * pi * 36
-const ARENA_STORAGE_KEY = 'jjk_shrine_arena';
+const RETICLE_ARC_LEN = 226.19;
+const ARENA_STORAGE_KEY = 'jjk_shrine_arena_v3';
+const SORCERER_STORAGE_KEY = 'jjk_shrine_sorcerer_v3';
+
+const FP_HAND_THEMES: Record<SorcererId, { sleeve: number; orb: number }> = {
+  sukuna: { sleeve: 0xe6dfd6, orb: 0xff2647 },
+  yuji: { sleeve: 0xf0eee8, orb: 0xff1e42 },
+  gojo: { sleeve: 0x111521, orb: 0x38bdf8 },
+  megumi: { sleeve: 0x121826, orb: 0x6366f1 },
+  geto: { sleeve: 0x18151d, orb: 0xeab308 },
+};
 
 export class GameEngine {
   private readonly canvas: HTMLCanvasElement;
@@ -37,7 +51,6 @@ export class GameEngine {
   private readonly enemies: EnemyManager;
   private readonly vfx: VfxManager;
   private readonly registry: TechniqueRegistry;
-  private readonly shrine: ShrineTechnique;
   private readonly vows: BindingVowSystem;
 
   private state: GameState = 'title';
@@ -49,9 +62,11 @@ export class GameEngine {
   private prevPrimary = false;
   private prevSecondary = false;
   private prevFire = false;
+  private prevWorld = false;
   private kills = 0;
   private comboCount = 0;
   private comboTimer = 0;
+  private wavesSinceLastVow = 0;
   private titleOrbitAngle = 0.25;
   private rafId = 0;
   private toastTimer: number | null = null;
@@ -66,6 +81,8 @@ export class GameEngine {
   private readonly sandboxBar: HTMLElement;
   private readonly btnResume: HTMLElement;
   private readonly modeLabel: HTMLElement;
+  private readonly techniqueKanjiEl: HTMLElement | null;
+  private readonly techniqueNameEl: HTMLElement | null;
   private readonly zoneBadge: HTMLElement;
   private readonly hpFill: HTMLElement;
   private readonly hpTrail: HTMLElement;
@@ -85,6 +102,7 @@ export class GameEngine {
   private readonly cleaveTargetTag: HTMLElement;
   private readonly pointerHint: HTMLElement;
   private readonly damageVignette: HTMLElement;
+  private readonly slotDismantle: HTMLElement | null;
   private readonly slotCleave: HTMLElement | null;
   private readonly slotFire: HTMLElement | null;
   private readonly slotFirePct: HTMLElement | null;
@@ -117,32 +135,29 @@ export class GameEngine {
     this.renderer.toneMappingExposure = 1.18;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(
-      58,
-      window.innerWidth / window.innerHeight,
-      0.1,
-      180,
-    );
+    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 180);
     this.scene.add(this.camera);
 
-    // First-person Sukuna hands mounted to the camera
     this.fpHands = new FirstPersonHands();
     this.camera.add(this.fpHands.group);
 
     this.cameraCtrl = new CameraController(this.camera);
     this.audio = new SoundEngine();
 
-    const savedArena = this.loadSavedArena();
-    this.arena = new ArenaManager(this.scene, savedArena);
+    this.arena = new ArenaManager(this.scene, this.loadSavedArena());
     this.player = new Player(this.scene);
     this.enemies = new EnemyManager(this.scene);
     this.vfx = new VfxManager(this.scene);
     this.vfx.setBaseFogHex(this.arena.getMeta().baseFogHex);
     this.vows = new BindingVowSystem();
 
+    // Register all 5 playable Sorcerers
     this.registry = new TechniqueRegistry();
-    this.shrine = new ShrineTechnique();
-    this.registry.register(this.shrine);
+    this.registry.register(new ShrineTechnique());
+    this.registry.register(new ModuloYujiTechnique());
+    this.registry.register(new GojoTechnique());
+    this.registry.register(new MegumiTechnique());
+    this.registry.register(new GetoTechnique());
 
     this.touch = new TouchControls(() => this.audio.unlock());
     this.input = new InputManager(this.canvas, this.touch, {
@@ -175,6 +190,8 @@ export class GameEngine {
     this.sandboxBar = this.mustGet('sandbox-bar');
     this.btnResume = this.mustGet('btn-resume');
     this.modeLabel = this.mustGet('mode-label');
+    this.techniqueKanjiEl = document.querySelector('.technique-kanji');
+    this.techniqueNameEl = document.querySelector('.technique-name');
     this.zoneBadge = this.mustGet('zone-badge');
     this.hpFill = this.mustGet('hp-fill');
     this.hpTrail = this.mustGet('hp-trail');
@@ -188,14 +205,13 @@ export class GameEngine {
     this.killsReadout = this.mustGet('kills-readout');
     this.comboReadout = this.mustGet('combo-readout');
     this.reticle = this.mustGet('reticle');
-    this.cleaveProgressArc = document.getElementById(
-      'cleave-progress-arc',
-    ) as SVGCircleElement | null;
+    this.cleaveProgressArc = document.getElementById('cleave-progress-arc') as SVGCircleElement | null;
     this.cleavePrompt = this.mustGet('cleave-prompt');
     this.cleavePromptText = this.mustGet('cleave-prompt-text');
     this.cleaveTargetTag = this.mustGet('cleave-target-tag');
     this.pointerHint = this.mustGet('pointer-hint');
     this.damageVignette = this.mustGet('damage-vignette');
+    this.slotDismantle = document.getElementById('slot-dismantle');
     this.slotCleave = document.getElementById('slot-cleave');
     this.slotFire = document.getElementById('slot-fire');
     this.slotFirePct = document.getElementById('slot-fire-pct');
@@ -206,12 +222,11 @@ export class GameEngine {
     this.btnToggleSound = document.getElementById('btn-toggle-sound');
     this.btnToggleCam = document.getElementById('btn-toggle-cam') as HTMLButtonElement | null;
     this.btnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement | null;
-    this.btnTitleFullscreen = document.getElementById(
-      'btn-title-fullscreen',
-    ) as HTMLButtonElement | null;
+    this.btnTitleFullscreen = document.getElementById('btn-title-fullscreen') as HTMLButtonElement | null;
     this.fullscreenToast = document.getElementById('fullscreen-toast');
     this.gameOverStats = this.mustGet('gameover-stats');
 
+    this.selectSorcerer(this.loadSavedSorcerer());
     this.bindUi();
     this.syncArenaButtons();
     this.syncFullscreenUi();
@@ -244,11 +259,31 @@ export class GameEngine {
   private loadSavedArena(): ArenaId {
     try {
       const saved = window.localStorage.getItem(ARENA_STORAGE_KEY);
-      if (saved === 'forest' || saved === 'savanna' || saved === 'shibuya') return saved;
+      if (saved === 'cityscape' || saved === 'forest' || saved === 'savanna' || saved === 'shibuya') {
+        return saved;
+      }
     } catch {
       /* ignore */
     }
-    return 'forest';
+    return 'cityscape';
+  }
+
+  private loadSavedSorcerer(): SorcererId {
+    try {
+      const saved = window.localStorage.getItem(SORCERER_STORAGE_KEY);
+      if (
+        saved === 'sukuna' ||
+        saved === 'yuji' ||
+        saved === 'gojo' ||
+        saved === 'megumi' ||
+        saved === 'geto'
+      ) {
+        return saved;
+      }
+    } catch {
+      /* ignore */
+    }
+    return 'sukuna';
   }
 
   private selectArena(arenaId: ArenaId): void {
@@ -262,9 +297,50 @@ export class GameEngine {
     this.syncArenaButtons();
   }
 
+  public selectSorcerer(id: SorcererId): void {
+    if (!this.registry.setActive(id)) return;
+    this.player.setSorcererAppearance(id);
+    const theme = FP_HAND_THEMES[id];
+    this.fpHands.setSorcererTheme(theme.sleeve, theme.orb);
+    try {
+      window.localStorage.setItem(SORCERER_STORAGE_KEY, id);
+    } catch {
+      /* ignore */
+    }
+    this.syncSorcererButtons();
+    const active = this.registry.getActive();
+    if (active) {
+      if (this.techniqueKanjiEl) this.techniqueKanjiEl.textContent = active.kanji;
+      if (this.techniqueNameEl) this.techniqueNameEl.textContent = active.meta.sorcererName.toUpperCase();
+      this.syncDesktopSlotLabels(active.meta);
+    }
+  }
+
+  private syncDesktopSlotLabels(meta: ReturnType<ShrineTechnique['getHudState']>['meta']): void {
+    const apply = (el: HTMLElement | null, kanji: string, label: string) => {
+      if (!el) return;
+      const k = el.querySelector('.slot-kanji');
+      const l = el.querySelector('.slot-label');
+      if (k) k.textContent = kanji;
+      if (l) l.textContent = label;
+    };
+    apply(this.slotDismantle, meta.primary.kanji, meta.primary.label);
+    apply(this.slotCleave, meta.secondary.kanji, meta.secondary.label);
+    apply(this.slotFire, meta.special1.kanji, meta.special1.label);
+    apply(this.slotWorld, meta.special2.kanji, meta.special2.label);
+    apply(this.slotDomain, meta.domain.kanji, meta.domain.label);
+  }
+
   private syncArenaButtons(): void {
     document.querySelectorAll<HTMLButtonElement>('.arena-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.arena === this.arena.currentArena);
+    });
+  }
+
+  private syncSorcererButtons(): void {
+    const activeId = this.registry.getActive()?.id;
+    document.querySelectorAll<HTMLButtonElement>('.sorc-chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.sorcerer === activeId);
     });
   }
 
@@ -280,6 +356,13 @@ export class GameEngine {
   }
 
   private bindUi(): void {
+    document.querySelectorAll<HTMLButtonElement>('.sorc-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.sorcerer as SorcererId | undefined;
+        if (id) this.selectSorcerer(id);
+      });
+    });
+
     document.querySelectorAll<HTMLButtonElement>('.arena-chip').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.arena as ArenaId | undefined;
@@ -332,7 +415,6 @@ export class GameEngine {
       void this.toggleFullscreen();
     });
 
-    // Sandbox tappable quick-bar
     document.getElementById('btn-spawn-grunt')?.addEventListener('click', () => {
       this.enemies.spawnInFront('grunt', this.player.position, this.cameraCtrl.getHorizontalForward(), 8.5);
     });
@@ -391,16 +473,14 @@ export class GameEngine {
       if (this.isFullscreen()) {
         if (document.exitFullscreen) await document.exitFullscreen();
         else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } else if (root.requestFullscreen) {
+        await root.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
+      } else if (root.webkitRequestFullscreen) {
+        await root.webkitRequestFullscreen();
       } else {
-        if (root.requestFullscreen) {
-          await root.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
-        } else if (root.webkitRequestFullscreen) {
-          await root.webkitRequestFullscreen();
-        } else {
-          window.scrollTo(0, 1);
-          this.showFullscreenToast('Use "Add to Home Screen" for browserless full screen.');
-          return;
-        }
+        window.scrollTo(0, 1);
+        this.showFullscreenToast('Use "Add to Home Screen" for browserless full screen.');
+        return;
       }
     } catch {
       try {
@@ -415,12 +495,28 @@ export class GameEngine {
   }
 
   private toggleSandboxPower(): void {
-    this.shrine.setDomainMeter(100);
-    this.shrine.setFurnaceMeter(100);
-    this.shrine.setWorldSlashMeter(100);
+    this.registry.getActive()?.setMaxPower();
     this.player.infiniteCe = !this.player.infiniteCe;
     if (this.player.infiniteCe) this.player.ce = this.player.maxCe;
     this.btnMaxDomain?.classList.toggle('active', this.player.infiniteCe);
+  }
+
+  private handleWaveCleared(clearedWave: number): void {
+    // Randomized Binding Vows (NOT after every wave!):
+    // Guaranteed after Boss waves (3, 6, 9...), otherwise 45% random chance (with 2-wave pity).
+    const isBossCleared = clearedWave % 3 === 0;
+    const offerVow = isBossCleared || this.wavesSinceLastVow >= 2 || Math.random() < 0.45;
+
+    if (!offerVow) {
+      this.wavesSinceLastVow++;
+      this.player.heal(25);
+      this.player.refundCe(40);
+      this.enemies.startNextWaveAfterVow(this.player.position, this.arena.isInfinite());
+      return;
+    }
+
+    this.wavesSinceLastVow = 0;
+    this.openBindingVowDraft(clearedWave);
   }
 
   private openBindingVowDraft(clearedWave: number): void {
@@ -432,8 +528,8 @@ export class GameEngine {
     const nextWave = clearedWave + 1;
     const bossIncoming = nextWave % 3 === 0;
     this.vowSubtitleEl.textContent = bossIncoming
-      ? `Wave ${clearedWave} cleared. SPECIAL-GRADE ADAPTING BOSS approaches on Wave ${nextWave} — choose a Binding Vow:`
-      : `Wave ${clearedWave} cleared. Accept one Binding Vow before Wave ${nextWave}:`;
+      ? `Wave ${clearedWave} cleared. SPECIAL-GRADE ADAPTING BOSS approaches on Wave ${nextWave} — accept a Binding Vow:`
+      : `A rare Binding Vow manifests after Wave ${clearedWave}. Choose one before Wave ${nextWave}:`;
 
     const choices: BindingVow[] = this.vows.rollChoices(3);
     this.vowCardsEl.innerHTML = '';
@@ -460,7 +556,7 @@ export class GameEngine {
         this.player.heal(35);
         this.player.refundCe(45);
         this.vowOverlay.classList.add('hidden');
-        this.enemies.startNextWaveAfterVow();
+        this.enemies.startNextWaveAfterVow(this.player.position, this.arena.isInfinite());
         this.state = 'playing';
         this.lastTime = performance.now();
       });
@@ -477,10 +573,12 @@ export class GameEngine {
     this.kills = 0;
     this.comboCount = 0;
     this.comboTimer = 0;
+    this.wavesSinceLastVow = 0;
     this.hitStopTimer = 0;
     this.prevPrimary = false;
     this.prevSecondary = false;
     this.prevFire = false;
+    this.prevWorld = false;
 
     this.vows.reset();
     this.vfx.clearTransient();
@@ -501,7 +599,7 @@ export class GameEngine {
       this.sandboxBar.classList.remove('hidden');
       this.cameraCtrl.reset(0, this.player.position);
     } else {
-      this.enemies.startWaveSurvival();
+      this.enemies.startWaveSurvival(this.player.position);
       this.modeLabel.textContent = 'WAVE SURVIVAL';
       this.sandboxBar.classList.add('hidden');
       this.cameraCtrl.reset(0, this.player.position);
@@ -541,7 +639,7 @@ export class GameEngine {
   private collectTargets(): CombatTarget[] {
     const list: CombatTarget[] = [];
     for (const e of this.enemies.enemies) list.push(e);
-    for (const p of this.arena.props) list.push(p);
+    for (const p of this.arena.getActiveProps()) list.push(p);
     return list;
   }
 
@@ -562,7 +660,7 @@ export class GameEngine {
       this.fpHands.setVisible(false);
       this.player.setBodyVisible(true);
       this.vfx.update(rawDt, this.camera, window.innerWidth, window.innerHeight);
-      this.arena.update(rawDt);
+      this.arena.update(rawDt, this.player.position);
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -586,6 +684,7 @@ export class GameEngine {
       this.cameraCtrl.applyLookDelta(snap.lookDeltaX, snap.lookDeltaY, lookSens);
     }
 
+    const techHudPre = activeTech?.getHudState();
     if (this.hitStopTimer > 0) {
       this.hitStopTimer -= rawDt;
       this.vfx.update(rawDt * 0.25, this.camera, window.innerWidth, window.innerHeight);
@@ -593,10 +692,10 @@ export class GameEngine {
         rawDt,
         this.player.position,
         this.player.isDashing(),
-        this.shrine.getCleaveProgress(),
-        Boolean(this.shrine.getActiveCleaveTarget()),
+        techHudPre?.cleaveProgress ?? 0,
+        Boolean(techHudPre?.cleaveHolding),
         isMoving,
-        this.shrine.isChargingSpecial(),
+        Boolean(techHudPre?.fireArrowCharging || techHudPre?.worldSlashChanting),
       );
       return;
     }
@@ -632,10 +731,13 @@ export class GameEngine {
       cursedEnergy: this.player.ce,
       maxCursedEnergy: this.player.maxCe,
       infiniteCe: this.player.infiniteCe,
+      isInfiniteArena: this.arena.isInfinite(),
       vows: this.vows.modifiers,
       consumeCe: (amt) => this.player.consumeCe(amt),
       refundCe: (amt) => this.player.refundCe(amt),
       healPlayer: (amt) => this.player.heal(amt),
+      setPlayerInvuln: (dur) => this.player.setInvulnerable(dur),
+      triggerPlayerRecoil: (str) => this.player.triggerRecoil(str),
       targets,
       arenaHalfSize: this.arena.halfSize,
       addTrauma: (amt) => this.cameraCtrl.addTrauma(amt),
@@ -656,7 +758,7 @@ export class GameEngine {
       audio: this.audio,
     };
 
-    // Dash (Cursed Step) + Perfect Dodge Black Flash detection
+    // Dash (Cursed Step) + Perfect Dodge Black Flash
     const camFwd = this.cameraCtrl.getHorizontalForward();
     const camRight = this.cameraCtrl.getHorizontalRight();
     if (snap.dashPressed) {
@@ -668,15 +770,14 @@ export class GameEngine {
         this.audio.playDash();
         this.cameraCtrl.addTrauma(0.12);
         if (this.vows.modifiers.dashFurnaceBonus > 0) {
-          this.shrine.addFurnaceHeat(this.vows.modifiers.dashFurnaceBonus, 1);
+          activeTech?.addBonusHeat?.(this.vows.modifiers.dashFurnaceBonus);
         }
         if (perfectWindow) {
-          this.shrine.triggerPerfectDodgeZone(ctx);
+          activeTech?.triggerPerfectDodgeZone?.(ctx);
         }
       }
     }
 
-    // Route unified inputs to active CursedTechnique
     if (activeTech) {
       if (snap.primaryHeld && !this.prevPrimary) activeTech.onPrimaryStart(ctx);
       if (!snap.primaryHeld && this.prevPrimary) activeTech.onPrimaryEnd(ctx);
@@ -687,17 +788,20 @@ export class GameEngine {
       if (snap.fireHeld && !this.prevFire) activeTech.onFireArrowStart(ctx);
       if (!snap.fireHeld && this.prevFire) activeTech.onFireArrowEnd(ctx);
 
-      if (snap.worldPressed) activeTech.onWorldSlashActivate(ctx);
+      if (snap.worldHeld && !this.prevWorld) activeTech.onWorldSlashStart(ctx);
+      if (!snap.worldHeld && this.prevWorld) activeTech.onWorldSlashEnd(ctx);
+
       if (snap.domainPressed) activeTech.onDomainActivate(ctx);
       activeTech.update(dt, ctx);
     }
     this.prevPrimary = snap.primaryHeld;
     this.prevSecondary = snap.secondaryHeld;
     this.prevFire = snap.fireHeld;
+    this.prevWorld = snap.worldHeld;
 
-    const techHud = this.registry.getActive()?.getHudState();
+    const techHud = activeTech?.getHudState();
     const zoneMult = (techHud?.zoneTimer ?? 0) > 0 ? 1.2 : 1.0;
-    const isCleaveHolding = Boolean(this.shrine.getActiveCleaveTarget());
+    const isCleaveHolding = Boolean(techHud?.cleaveHolding);
 
     this.player.update(
       dt,
@@ -708,6 +812,7 @@ export class GameEngine {
       isCleaveHolding,
       this.vows.modifiers.ceRegenMult * zoneMult,
       zoneMult,
+      this.arena.isInfinite(),
     );
 
     this.enemies.update(
@@ -721,25 +826,22 @@ export class GameEngine {
         if (this.player.takeDamage(scaled)) {
           this.damageFlashTimer = 0.25;
           this.cameraCtrl.addTrauma(0.28);
-          if (this.player.hp <= 0 && this.mode === 'survival') {
-            this.triggerGameOver();
-          }
+          if (this.player.hp <= 0 && this.mode === 'survival') this.triggerGameOver();
         }
       },
-      (clearedWave) => {
-        this.openBindingVowDraft(clearedWave);
-      },
+      (clearedWave) => this.handleWaveCleared(clearedWave),
+      this.arena.isInfinite(),
     );
 
-    this.arena.update(dt);
+    this.arena.update(dt, this.player.position);
     this.cameraCtrl.update(
       dt,
       this.player.position,
       this.player.isDashing(),
-      this.shrine.getCleaveProgress(),
+      techHud?.cleaveProgress ?? 0,
       isCleaveHolding,
       isMoving,
-      this.shrine.isChargingSpecial(),
+      Boolean(techHud?.fireArrowCharging || techHud?.worldSlashChanting),
     );
     this.fpHands.update(
       dt,
@@ -776,19 +878,30 @@ export class GameEngine {
     if (!techHud) return;
 
     this.zoneBadge.classList.toggle('hidden', techHud.zoneTimer <= 0);
-    if (techHud.zoneTimer > 0) {
-      this.zoneBadge.textContent = `黒閃 ${techHud.zoneTimer.toFixed(0)}s`;
-    }
+    if (techHud.zoneTimer > 0) this.zoneBadge.textContent = `黒閃 ${techHud.zoneTimer.toFixed(0)}s`;
 
-    const domainPct = techHud.domainActive ? 100 : techHud.domainMeter;
+    const domainPct = techHud.domainActive
+      ? 100
+      : techHud.domainBurnoutRemaining > 0
+        ? 0
+        : techHud.domainMeter;
     this.domainFill.style.width = `${Math.min(100, domainPct)}%`;
     this.domainValue.textContent = techHud.domainActive
       ? `${techHud.domainTimeRemaining.toFixed(1)}s`
-      : `${Math.floor(techHud.domainMeter)}%`;
+      : techHud.domainBurnoutRemaining > 0
+        ? `BURNOUT ${Math.ceil(techHud.domainBurnoutRemaining)}s`
+        : `${Math.floor(techHud.domainMeter)}%`;
     this.domainTrack?.classList.toggle('ready', techHud.domainReady || techHud.domainActive);
 
+    const sector = this.arena.getSectorLabel();
     this.waveReadout.textContent =
-      this.mode === 'sandbox' ? 'DOJO' : `WAVE ${this.enemies.wave}`;
+      this.mode === 'sandbox'
+        ? sector
+          ? `DOJO · ${sector}`
+          : 'DOJO'
+        : sector
+          ? `W${this.enemies.wave} · ${sector}`
+          : `WAVE ${this.enemies.wave}`;
     this.killsReadout.textContent = `${this.kills} KO`;
     this.comboReadout.textContent = `${this.comboCount} HIT`;
     this.comboReadout.classList.toggle('combo-hidden', this.comboCount < 2);
@@ -797,21 +910,35 @@ export class GameEngine {
     this.reticle.classList.toggle('cleave-holding', techHud.cleaveHolding);
     this.reticle.classList.toggle('cleave-sweet', techHud.cleaveInSweetSpot);
     if (this.cleaveProgressArc) {
-      const offset = RETICLE_ARC_LEN * (1 - techHud.cleaveProgress);
-      this.cleaveProgressArc.style.strokeDashoffset = offset.toFixed(2);
+      const activeProg = techHud.fireArrowCharging
+        ? techHud.fireArrowCharge
+        : techHud.worldSlashChanting
+          ? techHud.special2Charge
+          : techHud.cleaveProgress;
+      this.cleaveProgressArc.style.strokeDashoffset = (RETICLE_ARC_LEN * (1 - activeProg)).toFixed(2);
     }
 
-    if (techHud.cleaveInSweetSpot) {
+    if (techHud.fireArrowCharging) {
+      this.cleavePrompt.classList.remove('hidden');
+      this.cleavePromptText.textContent = `OVERCHARGING ${Math.round(techHud.fireArrowCharge * 100)}%`;
+      this.cleaveTargetTag.textContent = `${techHud.meta.special1.label} · DRAINS CE`;
+    } else if (techHud.worldSlashChanting && techHud.special2Charge > 0) {
+      this.cleavePrompt.classList.remove('hidden');
+      this.cleavePromptText.textContent = `MAX OUTPUT ${Math.round(techHud.special2Charge * 100)}%`;
+      this.cleaveTargetTag.textContent = `${techHud.meta.special2.label} · DRAINS CE`;
+    } else if (techHud.cleaveInSweetSpot) {
       this.cleavePrompt.classList.remove('hidden');
       this.cleavePromptText.textContent = 'RELEASE FOR 黒閃 BLACK FLASH!';
       this.cleaveTargetTag.textContent = techHud.cleaveTargetName.toUpperCase();
     } else if (techHud.cleaveHolding) {
       this.cleavePrompt.classList.remove('hidden');
-      this.cleavePromptText.textContent = `CLEAVING ${Math.round(techHud.cleaveProgress * 100)}%`;
+      this.cleavePromptText.textContent = `CHARGING ${Math.round(techHud.cleaveProgress * 100)}%`;
       this.cleaveTargetTag.textContent = techHud.cleaveTargetName.toUpperCase();
-    } else if (techHud.cleaveInRange) {
+    } else if (techHud.cleaveInRange && techHud.cleaveTargetName && !['REVERSAL: RED', 'MAX ELEPHANT'].includes(techHud.cleaveTargetName)) {
       this.cleavePrompt.classList.remove('hidden');
-      this.cleavePromptText.textContent = this.touch.isVisible() ? 'HOLD CLEAVE' : 'HOLD RMB / E';
+      this.cleavePromptText.textContent = this.touch.isVisible()
+        ? `HOLD ${techHud.meta.secondary.label}`
+        : 'HOLD RMB / E';
       this.cleaveTargetTag.textContent =
         techHud.cleaveTargetArmor >= 0.4
           ? `${techHud.cleaveTargetName.toUpperCase()} · BREAKS ARMOR`
@@ -838,7 +965,9 @@ export class GameEngine {
     (window as unknown as { __JJK_GAME__: () => Record<string, unknown> }).__JJK_GAME__ = () => ({
       state: this.state,
       mode: this.mode,
+      sorcerer: this.registry.getActive()?.id,
       arena: this.arena.currentArena,
+      sector: this.arena.getSectorLabel(),
       cameraMode: this.cameraCtrl.mode,
       hp: this.player.hp,
       ce: this.player.ce,
@@ -847,7 +976,7 @@ export class GameEngine {
       wave: this.enemies.wave,
       vowsChosen: this.vows.getChosen().length,
       touchUiVisible: this.touch.isVisible(),
-      ...this.shrine.getHudState(),
+      ...this.registry.getActive()?.getHudState(),
     });
   }
 

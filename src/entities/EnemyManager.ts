@@ -63,32 +63,38 @@ export class EnemyManager {
     this.spawn('dummy', new THREE.Vector3(0, 0, -14.5));
   }
 
-  public startWaveSurvival(): void {
+  public startWaveSurvival(playerPos = new THREE.Vector3()): void {
     this.clearAll();
     this.wave = 1;
     this.awaitingVow = false;
-    this.spawnWave(1);
+    this.spawnWave(1, playerPos, false);
   }
 
-  public startNextWaveAfterVow(): void {
+  public startNextWaveAfterVow(playerPos = new THREE.Vector3(), isInfinite = false): void {
     this.awaitingVow = false;
     this.wave++;
-    this.spawnWave(this.wave);
+    this.spawnWave(this.wave, playerPos, isInfinite);
   }
 
-  private spawnWave(waveNum: number): void {
+  private spawnWave(waveNum: number, centerPos: THREE.Vector3, isInfinite: boolean): void {
     const isBossWave = waveNum % 3 === 0;
     const place = (kind: EnemyKind, idx: number, total: number, radius: number, hpScale = 1) => {
       const angle = (idx / Math.max(1, total)) * Math.PI * 2 + Math.random() * 0.4;
-      const pos = new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius - 4);
-      pos.x = Math.max(-28, Math.min(28, pos.x));
-      pos.z = Math.max(-28, Math.min(28, pos.z));
+      const pos = new THREE.Vector3(
+        centerPos.x + Math.cos(angle) * radius,
+        0,
+        centerPos.z + Math.sin(angle) * radius - (isInfinite ? 0 : 4),
+      );
+      if (!isInfinite) {
+        pos.x = Math.max(-28, Math.min(28, pos.x));
+        pos.z = Math.max(-28, Math.min(28, pos.z));
+      }
       this.spawn(kind, pos, hpScale);
     };
 
     if (isBossWave) {
       const bossScale = 1 + (Math.floor(waveNum / 3) - 1) * 0.35;
-      this.spawn('boss', new THREE.Vector3(0, 0, -16), bossScale);
+      this.spawn('boss', new THREE.Vector3(centerPos.x, 0, centerPos.z - 16), bossScale);
       for (let i = 0; i < 2; i++) place('agile', i, 2, 16);
       return;
     }
@@ -113,11 +119,14 @@ export class EnemyManager {
     arenaHalfSize: number,
     onAttackPlayer: (dmg: number) => void,
     onWaveCleared: (clearedWave: number) => void,
+    isInfiniteArena = false,
   ): void {
+    let livingNonDummies = 0;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
-      e.update(dt, playerPos, arenaHalfSize, onAttackPlayer);
-      if (!e.isAlive && !e.isDummy) {
+      e.update(dt, playerPos, arenaHalfSize, onAttackPlayer, isInfiniteArena);
+      if (e.isAlive && !e.isDummy) livingNonDummies++;
+      if (e.isReadyToRemove()) {
         this.scene.remove(e.group);
         e.dispose();
         this.enemies.splice(i, 1);
@@ -125,7 +134,7 @@ export class EnemyManager {
     }
 
     if (mode === 'survival' && !this.awaitingVow) {
-      if (this.enemies.length === 0) {
+      if (livingNonDummies === 0) {
         this.waveDelayTimer += dt;
         if (this.waveDelayTimer >= 0.9) {
           this.waveDelayTimer = 0;

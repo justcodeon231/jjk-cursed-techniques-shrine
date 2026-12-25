@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type {
   CombatTarget,
   CursedTechnique,
+  SorcererAbilityMeta,
   TechniqueContext,
   TechniqueHudState,
 } from './CursedTechnique';
@@ -50,23 +51,34 @@ export const FIRE_ARROW_MIN_HEAT = 50;
 export const FIRE_ARROW_BASE_DAMAGE = 165;
 export const FIRE_ARROW_BASE_RADIUS = 8.5;
 export const FIRE_ARROW_SPEED = 54;
+export const FIRE_OVERCHARGE_CE_PER_SEC = 28;
 
 export const WORLD_SLASH_DAMAGE = 440;
 export const WORLD_SLASH_WIDTH = 7.0;
 export const WORLD_SLASH_LENGTH = 55;
 export const WORLD_SLASH_CHANT_DURATION = 0.78;
+export const WORLD_OVERCHARGE_CE_PER_SEC = 32;
 
 export const DOMAIN_RADIUS = 26;
 export const DOMAIN_DURATION = 10.0;
+export const DOMAIN_BURNOUT_DURATION = 18.0;
 export const DOMAIN_TICK_INTERVAL = 0.12;
 export const DOMAIN_TICK_DAMAGE = 46;
 
 const SLASH_ANGLES = [-0.52, 0.52, 0.0, 1.15, -1.15];
 
-/**
- * Lore-accurate adaptive Cleave damage calculation.
- * Bypasses armor mitigation completely and scales with target toughness & max HP.
- */
+export const SUKUNA_META: SorcererAbilityMeta = {
+  sorcererId: 'sukuna',
+  sorcererName: 'Ryomen Sukuna',
+  techniqueName: 'Shrine',
+  kanji: '御廚子',
+  primary: { kanji: '解', label: 'SLASH', accentHex: '#dc143c' },
+  secondary: { kanji: '捌', label: 'CLEAVE', accentHex: '#ff2647' },
+  special1: { kanji: '竈', label: 'FIRE', accentHex: '#ff7b24' },
+  special2: { kanji: '断', label: 'WORLD', accentHex: '#ffffff' },
+  domain: { kanji: '領域', label: 'SHRINE', accentHex: '#dfb15b' },
+};
+
 export function computeAdaptiveCleaveDamage(
   targetMaxHp: number,
   targetArmor: number,
@@ -78,13 +90,13 @@ export function computeAdaptiveCleaveDamage(
   return Math.round(adaptivePower * chargeFactor);
 }
 
-function distToTargetSurface(origin: THREE.Vector3, target: CombatTarget): number {
+export function distToTargetSurface(origin: THREE.Vector3, target: CombatTarget): number {
   const dx = target.position.x - origin.x;
   const dz = target.position.z - origin.z;
   return Math.max(0, Math.hypot(dx, dz) - target.radius);
 }
 
-function segmentHitsCylinder(
+export function segmentHitsCylinder(
   a: THREE.Vector3,
   b: THREE.Vector3,
   target: CombatTarget,
@@ -115,19 +127,12 @@ function segmentHitsCylinder(
   return null;
 }
 
-/**
- * Ryomen Sukuna's Complete Shrine Arsenal (御廚子):
- * - Dismantle (解): Fast flying crescent slashes (tap or hold barrage)
- * - Cleave (捌): Close-range touch-and-hold adaptive slash + Black Flash sweet spot (86–99%)
- * - Divine Flame: Fire Arrow (竈・開): Thermobaric molten arrow (supercharged in Malevolent Shrine)
- * - World Cutting Slash (世界を断つ斬撃): 3-beat chant + arena-spanning unstoppable spatial wave
- * - Domain Expansion: Malevolent Shrine (領域展開・伏魔御廚子)
- */
 export class ShrineTechnique implements CursedTechnique {
-  public readonly id = 'shrine';
+  public readonly id = 'sukuna' as const;
   public readonly name = 'Shrine';
   public readonly kanji = '御廚子';
   public readonly accentColor = 0xdc143c;
+  public readonly meta = SUKUNA_META;
 
   private readonly slashes: ActiveSlash[] = [];
   private readonly fireArrows: ActiveFireArrow[] = [];
@@ -136,36 +141,38 @@ export class ShrineTechnique implements CursedTechnique {
   private primaryHeld = false;
   private secondaryHeld = false;
 
-  // Cleave Touch & Hold state
+  // Cleave Touch & Hold
   private candidateTarget: CombatTarget | null = null;
   private activeCleaveTarget: CombatTarget | null = null;
   private cleaveProgress = 0;
   private cleavePeakTimer = 0;
   private cleaveInSweetSpot = false;
 
-  // Divine Flame: Fire Arrow state
+  // Hold-to-Overcharge Fire Arrow
   public furnaceMeter = 0;
   private fireCharging = false;
-  private fireCharge = 0;
+  private fireOvercharge = 0; // 0..1
 
-  // World Cutting Slash state
+  // Hold-to-Overcharge World Cutting Slash
   public worldSlashMeter = 0;
+  private worldHeld = false;
   private worldChanting = false;
   private worldChantTimer = 0;
   private worldChantDuration = WORLD_SLASH_CHANT_DURATION;
+  private worldOvercharge = 0; // 0..1
   private lastChantStage = 0;
   private readonly worldOrigin = new THREE.Vector3();
   private readonly worldDir = new THREE.Vector3(0, 0, -1);
 
-  // Black Flash "In The Zone (120%)" buff
   public zoneTimer = 0;
   private nextStrikeBlackFlash = false;
 
-  // Domain Expansion state
+  // Non-spammable Domain Expansion + 18s CT Burnout
   public domainMeter = 0;
   private domainActive = false;
   private domainRemaining = 0;
   private domainTotalDuration = DOMAIN_DURATION;
+  public domainBurnoutRemaining = 0;
   private domainTickTimer = 0;
   private domainVisualTimer = 0;
   private readonly domainCenter = new THREE.Vector3();
@@ -182,9 +189,20 @@ export class ShrineTechnique implements CursedTechnique {
     this.worldSlashMeter = Math.max(0, Math.min(100, value));
   }
 
+  public setMaxPower(): void {
+    this.domainBurnoutRemaining = 0;
+    this.domainMeter = 100;
+    this.furnaceMeter = 100;
+    this.worldSlashMeter = 100;
+  }
+
+  public addBonusHeat(amount: number): void {
+    this.addFurnaceHeat(amount, 1);
+  }
+
   public addDomainMeter(amount: number, mult = 1): void {
-    if (this.domainActive) return;
-    this.domainMeter = Math.min(100, this.domainMeter + amount * mult);
+    if (this.domainActive || this.domainBurnoutRemaining > 0) return;
+    this.domainMeter = Math.min(100, this.domainMeter + amount * 0.65 * mult);
   }
 
   public addFurnaceHeat(amount: number, mult = 1): void {
@@ -278,7 +296,7 @@ export class ShrineTechnique implements CursedTechnique {
     if (this.furnaceMeter < FIRE_ARROW_MIN_HEAT || this.fireCharging || this.worldChanting) return;
     if (this.activeCleaveTarget) this.cancelCleave(ctx);
     this.fireCharging = true;
-    this.fireCharge = 0.25;
+    this.fireOvercharge = 0;
     ctx.setPlayerPose('fire_charge');
     ctx.audio.playFireCharge();
   }
@@ -288,8 +306,9 @@ export class ShrineTechnique implements CursedTechnique {
     this.launchFireArrow(ctx);
   }
 
-  public onWorldSlashActivate(ctx: TechniqueContext): boolean {
-    if (this.worldSlashMeter < 100 || this.worldChanting) return false;
+  public onWorldSlashStart(ctx: TechniqueContext): void {
+    this.worldHeld = true;
+    if (this.worldSlashMeter < 100 || this.worldChanting) return;
     if (this.activeCleaveTarget) this.cancelCleave(ctx);
     if (this.fireCharging) this.fireCharging = false;
 
@@ -297,6 +316,7 @@ export class ShrineTechnique implements CursedTechnique {
     this.worldChanting = true;
     this.worldChantDuration = WORLD_SLASH_CHANT_DURATION / Math.max(0.5, ctx.vows.worldChantSpeedMult);
     this.worldChantTimer = 0;
+    this.worldOvercharge = 0;
     this.lastChantStage = 1;
     this.worldOrigin.copy(ctx.castOrigin);
     this.worldDir.copy(ctx.aimDirection).normalize();
@@ -305,11 +325,17 @@ export class ShrineTechnique implements CursedTechnique {
     ctx.vfx.triggerChantBanner(1);
     ctx.audio.playChantBeat(1);
     ctx.addTrauma(0.22);
-    return true;
+  }
+
+  public onWorldSlashEnd(ctx: TechniqueContext): void {
+    this.worldHeld = false;
+    if (this.worldChanting && this.worldChantTimer >= this.worldChantDuration) {
+      this.executeWorldSlash(ctx);
+    }
   }
 
   public onDomainActivate(ctx: TechniqueContext): boolean {
-    if (this.domainActive || this.domainMeter < 100) return false;
+    if (this.domainActive || this.domainBurnoutRemaining > 0 || this.domainMeter < 100) return false;
 
     this.domainMeter = 0;
     this.domainActive = true;
@@ -325,8 +351,8 @@ export class ShrineTechnique implements CursedTechnique {
     ctx.triggerHitStop(0.09);
     ctx.addTrauma(0.7);
     ctx.vfx.triggerImpactFlash(0.22, 'crimson');
-    ctx.vfx.triggerDomainBanner(true);
-    ctx.vfx.spawnDomainMonument(this.domainCenter, DOMAIN_RADIUS);
+    ctx.vfx.triggerDomainBanner(true, '領域展開 ・ 伏魔御廚子', 'DOMAIN EXPANSION: MALEVOLENT SHRINE');
+    ctx.vfx.spawnDomainMonument(this.domainCenter, DOMAIN_RADIUS, 0xff2647);
     ctx.audio.playDomainExpansion();
     return true;
   }
@@ -334,9 +360,9 @@ export class ShrineTechnique implements CursedTechnique {
   public update(dt: number, ctx: TechniqueContext): void {
     this.dismantleCooldown = Math.max(0, this.dismantleCooldown - dt);
     this.zoneTimer = Math.max(0, this.zoneTimer - dt);
+    this.domainBurnoutRemaining = Math.max(0, this.domainBurnoutRemaining - dt);
     this.refreshCandidate(ctx);
 
-    // Late-latch Cleave if player holds button while stepping into range
     if (
       this.secondaryHeld &&
       !this.activeCleaveTarget &&
@@ -356,11 +382,9 @@ export class ShrineTechnique implements CursedTechnique {
       } else {
         ctx.setPlayerPose('cleave_hold');
         ctx.snapPlayerToward(target.position, target.radius + 1.45, dt);
-
         if (!ctx.infiniteCe && ctx.cursedEnergy > 0) {
           ctx.consumeCe(CLEAVE_CE_PER_SEC * ctx.vows.cleaveCeDrainMult * dt);
         }
-
         const baseDuration = 0.78 + target.armor * 0.32;
         const chargeDuration = baseDuration / Math.max(0.5, ctx.vows.cleaveChargeSpeedMult);
         this.cleaveProgress = Math.min(1, this.cleaveProgress + dt / chargeDuration);
@@ -373,9 +397,7 @@ export class ShrineTechnique implements CursedTechnique {
 
         if (this.cleaveProgress >= 1) {
           this.cleavePeakTimer += dt;
-          if (this.cleavePeakTimer >= 0.08) {
-            this.detonateCleave(ctx, this.nextStrikeBlackFlash);
-          }
+          if (this.cleavePeakTimer >= 0.08) this.detonateCleave(ctx, this.nextStrikeBlackFlash);
         }
       }
     } else {
@@ -383,16 +405,23 @@ export class ShrineTechnique implements CursedTechnique {
       ctx.vfx.updateCleaveGrid(false, null, 0, ctx.castOrigin, false);
     }
 
-    // Fire Arrow bow draw
+    // Hold-to-Overcharge Fire Arrow: longer hold = more CE drained + bigger/deadlier blast!
     if (this.fireCharging) {
       ctx.setPlayerPose('fire_charge');
-      this.fireCharge = Math.min(1, this.fireCharge + dt * 2.2);
-      if (this.fireCharge >= 1) {
+      const ceCost = FIRE_OVERCHARGE_CE_PER_SEC * dt;
+      if (ctx.infiniteCe || ctx.consumeCe(ceCost)) {
+        this.fireOvercharge = Math.min(1, this.fireOvercharge + dt / 1.55);
+        ctx.addTrauma(0.05 * dt + this.fireOvercharge * 0.08 * dt);
+      } else {
+        // Out of CE -> launch immediately at achieved overcharge!
+        this.launchFireArrow(ctx);
+      }
+      if (this.fireOvercharge >= 1) {
         this.launchFireArrow(ctx);
       }
     }
 
-    // World Cutting Slash 3-beat chant
+    // Hold-to-Overcharge World Cutting Slash: 3-beat chant, then hold further to pour CE into Maximum Output!
     if (this.worldChanting) {
       this.worldChantTimer += dt;
       this.worldOrigin.copy(ctx.castOrigin);
@@ -405,15 +434,32 @@ export class ShrineTechnique implements CursedTechnique {
         ctx.audio.playChantBeat(stage);
         ctx.addTrauma(0.18);
       }
-      ctx.vfx.updateWorldSlashTelegraph(true, this.worldOrigin, this.worldDir, frac);
+
       if (this.worldChantTimer >= this.worldChantDuration) {
-        this.executeWorldSlash(ctx);
+        if (this.worldHeld && this.worldOvercharge < 1) {
+          const ceCost = WORLD_OVERCHARGE_CE_PER_SEC * dt;
+          if (ctx.infiniteCe || ctx.consumeCe(ceCost)) {
+            this.worldOvercharge = Math.min(1, this.worldOvercharge + dt / 1.35);
+            ctx.addTrauma(0.14 * dt);
+          } else {
+            this.executeWorldSlash(ctx);
+          }
+        } else {
+          this.executeWorldSlash(ctx);
+        }
+      }
+      if (this.worldChanting) {
+        ctx.vfx.updateWorldSlashTelegraph(
+          true,
+          this.worldOrigin,
+          this.worldDir,
+          Math.min(1, frac * 0.65 + this.worldOvercharge * 0.35),
+        );
       }
     } else {
       ctx.vfx.updateWorldSlashTelegraph(false, this.worldOrigin, this.worldDir, 0);
     }
 
-    // Dismantle rapid barrage
     if (
       this.primaryHeld &&
       !this.activeCleaveTarget &&
@@ -444,9 +490,7 @@ export class ShrineTechnique implements CursedTechnique {
 
     const mult = this.damageMultiplier(ctx) * ctx.vows.dismantleDamageMult;
     const blackFlashBoost = this.nextStrikeBlackFlash ? 2.2 : 1.0;
-    if (this.nextStrikeBlackFlash) {
-      this.nextStrikeBlackFlash = false;
-    }
+    if (this.nextStrikeBlackFlash) this.nextStrikeBlackFlash = false;
 
     const spawnOne = (roll: number, damageScale: number, scale: number) => {
       const origin = ctx.castOrigin.clone().addScaledVector(dir, 0.75);
@@ -477,33 +521,36 @@ export class ShrineTechnique implements CursedTechnique {
       ctx.addTrauma(0.1);
       ctx.audio.playDismantle(0.95 + Math.random() * 0.14);
     }
-
     ctx.setPlayerPose(this.slashIndex % 2 === 0 ? 'slash_left' : 'slash_right');
   }
 
   private launchFireArrow(ctx: TechniqueContext): void {
     const heatUsed = this.furnaceMeter;
-    const powerScale = 0.65 + 0.35 * (heatUsed / 100);
-    const supercharged = this.domainActive;
+    const overcharge = this.fireOvercharge;
+    const powerScale = (0.7 + 0.3 * (heatUsed / 100)) * (1.0 + overcharge * 1.35);
+    const supercharged = this.domainActive || overcharge >= 0.75;
 
     this.furnaceMeter = 0;
     this.fireCharging = false;
-    this.fireCharge = 0;
+    this.fireOvercharge = 0;
 
     const dir = ctx.aimPoint.clone().sub(ctx.castOrigin);
     if (dir.lengthSq() < 0.01) dir.copy(ctx.aimDirection);
     else dir.normalize();
 
     const origin = ctx.castOrigin.clone().addScaledVector(dir, 0.9);
-    const visual = ctx.vfx.spawnFireArrowMesh(origin, dir);
+    const visual = ctx.vfx.spawnFireArrowMesh(origin, dir, 1 + overcharge * 0.9);
     const damage = Math.round(
       FIRE_ARROW_BASE_DAMAGE *
         powerScale *
-        (supercharged ? 1.6 : 1.0) *
+        (this.domainActive ? 1.55 : 1.0) *
         this.damageMultiplier(ctx),
     );
     const blastRadius =
-      FIRE_ARROW_BASE_RADIUS * (supercharged ? 1.65 : 1.0) * ctx.vows.fireRadiusMult;
+      FIRE_ARROW_BASE_RADIUS *
+      (1 + overcharge * 0.75) *
+      (this.domainActive ? 1.45 : 1.0) *
+      ctx.vows.fireRadiusMult;
 
     this.fireArrows.push({
       id: visual.id,
@@ -520,7 +567,8 @@ export class ShrineTechnique implements CursedTechnique {
     });
 
     ctx.setPlayerPose('fire_release');
-    ctx.addTrauma(0.28);
+    ctx.triggerPlayerRecoil(0.32 + overcharge * 0.3);
+    ctx.addTrauma(0.28 + overcharge * 0.25);
     ctx.audio.playDismantle(0.62);
   }
 
@@ -538,6 +586,8 @@ export class ShrineTechnique implements CursedTechnique {
 
       const falloff = 1 - Math.min(0.45, (dist / arrow.blastRadius) * 0.45);
       const dmg = Math.round(arrow.damage * falloff);
+      const outDir = target.position.clone().sub(hitPos).normalize();
+      target.applyKnockback?.(outDir, arrow.supercharged ? 20 : 13);
       const res = target.takeDamage(dmg, 'fire_arrow', hitPos, 0);
       const popPos = new THREE.Vector3(
         target.position.x,
@@ -549,7 +599,7 @@ export class ShrineTechnique implements CursedTechnique {
         res.adapted
           ? `${res.dealt} ADAPT ${res.adaptationPct}%`
           : arrow.supercharged
-            ? `${res.dealt} FURNACE!`
+            ? `${res.dealt} MAX FURNACE!`
             : `${res.dealt} 🔥`,
         res.adapted ? 'resist' : 'fire',
       );
@@ -566,33 +616,43 @@ export class ShrineTechnique implements CursedTechnique {
   }
 
   private executeWorldSlash(ctx: TechniqueContext): void {
+    const overcharge = this.worldOvercharge;
     this.worldChanting = false;
     this.worldChantTimer = 0;
+    this.worldOvercharge = 0;
     this.lastChantStage = 0;
     ctx.vfx.triggerChantBanner(0);
     ctx.vfx.updateWorldSlashTelegraph(false, this.worldOrigin, this.worldDir, 0);
 
     const origin = this.worldOrigin.clone();
     const dir = this.worldDir.clone().normalize();
-    const end = origin.clone().addScaledVector(dir, WORLD_SLASH_LENGTH);
-    const dmg = Math.round(WORLD_SLASH_DAMAGE * this.damageMultiplier(ctx));
+    const width = WORLD_SLASH_WIDTH * (1 + overcharge * 0.75);
+    const length = WORLD_SLASH_LENGTH * (1 + overcharge * 0.35);
+    const end = origin.clone().addScaledVector(dir, length);
+    const dmg = Math.round(WORLD_SLASH_DAMAGE * (1 + overcharge * 1.1) * this.damageMultiplier(ctx));
 
     ctx.setPlayerPose('world_release');
-    ctx.vfx.spawnWorldSlashWave(origin, dir, WORLD_SLASH_WIDTH, WORLD_SLASH_LENGTH);
+    ctx.triggerPlayerRecoil(0.45 + overcharge * 0.25);
+    ctx.vfx.spawnWorldSlashWave(origin, dir, width, length);
     ctx.vfx.triggerImpactFlash(0.24, 'world');
     ctx.audio.playWorldSlash();
     ctx.triggerHitStop(0.085);
     ctx.addTrauma(0.85);
 
-    const halfWidth = WORLD_SLASH_WIDTH * 0.5;
+    const halfWidth = width * 0.5;
     for (const target of ctx.targets) {
       if (!target.isAlive) continue;
       const hitPoint = segmentHitsCylinder(origin, end, target, halfWidth);
       if (!hitPoint) continue;
 
+      target.applyKnockback?.(dir, 18 + overcharge * 10);
       const res = target.takeDamage(dmg, 'world_slash', hitPoint, 0);
       ctx.vfx.spawnHitSparks(hitPoint, 0xffffff, 18);
-      ctx.vfx.spawnDamagePopup(hitPoint, `${res.dealt} WORLD CUT!`, 'world');
+      ctx.vfx.spawnDamagePopup(
+        hitPoint,
+        overcharge >= 0.6 ? `${res.dealt} MAX WORLD CUT!` : `${res.dealt} WORLD CUT!`,
+        'world',
+      );
       if (!target.isPillar) {
         this.addDomainMeter(res.killed ? 16 : 9, ctx.vows.domainGainMult);
         ctx.registerComboHit(res.killed);
@@ -618,8 +678,8 @@ export class ShrineTechnique implements CursedTechnique {
       let expired =
         s.distanceTraveled >= s.maxRange ||
         s.position.y < 0.05 ||
-        Math.abs(s.position.x) > boundary ||
-        Math.abs(s.position.z) > boundary;
+        (!ctx.isInfiniteArena &&
+          (Math.abs(s.position.x) > boundary || Math.abs(s.position.z) > boundary));
 
       if (!expired) {
         for (const target of ctx.targets) {
@@ -707,8 +767,8 @@ export class ShrineTechnique implements CursedTechnique {
         !hitPos &&
         (a.position.y <= 0.25 ||
           a.distanceTraveled >= a.maxRange ||
-          Math.abs(a.position.x) > boundary ||
-          Math.abs(a.position.z) > boundary)
+          (!ctx.isInfiniteArena &&
+            (Math.abs(a.position.x) > boundary || Math.abs(a.position.z) > boundary)))
       ) {
         hitPos = a.position.clone();
         hitPos.y = Math.max(0.2, hitPos.y);
@@ -811,12 +871,8 @@ export class ShrineTechnique implements CursedTechnique {
             : `${result.dealt}`,
         result.adapted ? 'resist' : 'cleave',
       );
-      if (progress >= 0.55) {
-        ctx.triggerHitStop(0.065);
-        ctx.vfx.triggerImpactFlash(0.14, 'crimson');
-      } else {
-        ctx.triggerHitStop(0.035);
-      }
+      ctx.triggerHitStop(progress >= 0.55 ? 0.065 : 0.035);
+      if (progress >= 0.55) ctx.vfx.triggerImpactFlash(0.14, 'crimson');
       ctx.addTrauma(0.32 + progress * 0.34);
     }
 
@@ -908,6 +964,8 @@ export class ShrineTechnique implements CursedTechnique {
     if (this.domainRemaining <= 0) {
       this.domainActive = false;
       this.domainRemaining = 0;
+      // Non-spammable Domain Expansion: enter 18s CT Burnout before Domain can charge again
+      this.domainBurnoutRemaining = DOMAIN_BURNOUT_DURATION;
       ctx.vfx.triggerDomainBanner(false);
       ctx.vfx.updateDomainVisuals(false, 0, this.domainTotalDuration);
       ctx.audio.stopDomainAmbience();
@@ -920,6 +978,7 @@ export class ShrineTechnique implements CursedTechnique {
       techniqueId: this.id,
       techniqueName: this.name,
       kanji: this.kanji,
+      meta: this.meta,
       cleaveInRange: Boolean(t && t.isAlive),
       cleaveTargetName: t?.name ?? '',
       cleaveTargetArmor: t?.armor ?? 0,
@@ -930,16 +989,19 @@ export class ShrineTechnique implements CursedTechnique {
       furnaceMeter: this.furnaceMeter,
       fireArrowReady: this.furnaceMeter >= FIRE_ARROW_MIN_HEAT,
       fireArrowCharging: this.fireCharging,
-      fireArrowCharge: this.fireCharge,
+      fireArrowCharge: this.fireOvercharge,
       worldSlashMeter: this.worldSlashMeter,
       worldSlashReady: this.worldSlashMeter >= 100 && !this.worldChanting,
       worldSlashChanting: this.worldChanting,
+      special2Charge: this.worldOvercharge,
       chantStage: this.lastChantStage,
+      stockpileCount: 0,
       zoneTimer: this.zoneTimer,
       domainMeter: this.domainMeter,
-      domainReady: this.domainMeter >= 100,
+      domainReady: this.domainMeter >= 100 && this.domainBurnoutRemaining <= 0,
       domainActive: this.domainActive,
       domainTimeRemaining: this.domainRemaining,
+      domainBurnoutRemaining: this.domainBurnoutRemaining,
       dismantleCooldownRatio: Math.max(0, this.dismantleCooldown / DISMANTLE_COOLDOWN),
     };
   }
@@ -949,7 +1011,6 @@ export class ShrineTechnique implements CursedTechnique {
     this.slashes.length = 0;
     for (const a of this.fireArrows) a.visual.remove();
     this.fireArrows.length = 0;
-
     this.dismantleCooldown = 0;
     this.slashIndex = 0;
     this.primaryHeld = false;
@@ -962,16 +1023,19 @@ export class ShrineTechnique implements CursedTechnique {
     this.cleaveInSweetSpot = false;
     this.furnaceMeter = 0;
     this.fireCharging = false;
-    this.fireCharge = 0;
+    this.fireOvercharge = 0;
     this.worldSlashMeter = 0;
+    this.worldHeld = false;
     this.worldChanting = false;
     this.worldChantTimer = 0;
+    this.worldOvercharge = 0;
     this.lastChantStage = 0;
     this.zoneTimer = 0;
     this.nextStrikeBlackFlash = false;
     this.domainMeter = 0;
     this.domainActive = false;
     this.domainRemaining = 0;
+    this.domainBurnoutRemaining = 0;
     this.domainTickTimer = 0;
     this.domainVisualTimer = 0;
   }

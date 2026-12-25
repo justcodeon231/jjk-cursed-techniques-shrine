@@ -1676,10 +1676,55 @@ body,
   background: rgba(223, 177, 91, 0.08);
 }
 
+.sorcerer-selector {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.sorc-chip {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  background: rgba(18, 18, 26, 0.82);
+  border: 1px solid var(--hairline);
+  color: var(--ash);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.sorc-chip .sorc-jp {
+  font-family: var(--font-jp);
+  font-size: 12px;
+  color: var(--bone);
+}
+
+.sorc-chip.active {
+  border-color: var(--shrine-gold);
+  background: rgba(165, 22, 46, 0.36);
+  color: #fff;
+}
+
 .arena-selector {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+@media (max-width: 520px) {
+  .sorcerer-selector {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .arena-selector {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 .arena-chip {

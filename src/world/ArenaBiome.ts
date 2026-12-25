@@ -286,15 +286,15 @@ export interface CitySolarState {
 }
 
 const SOLAR_KEYS = [
-  { t: 0.0, sky: 0x060812, fog: 0x090b16, hemiSky: 0x3b4970, hemiGnd: 0x110a14, dir: 0xb8d4ff, dirInt: 0.9, hemiInt: 0.72, fogDen: 0.0155 },
-  { t: 0.2, sky: 0x1a152a, fog: 0x2a1c2e, hemiSky: 0x70516e, hemiGnd: 0x1e1418, dir: 0xffa06b, dirInt: 0.95, hemiInt: 0.82, fogDen: 0.014 },
-  { t: 0.27, sky: 0x6e4756, fog: 0xc97b58, hemiSky: 0xffbfa0, hemiGnd: 0x382824, dir: 0xffb366, dirInt: 1.45, hemiInt: 1.05, fogDen: 0.012 },
-  { t: 0.36, sky: 0x5c96cf, fog: 0x9fc4e6, hemiSky: 0xcce6ff, hemiGnd: 0x3a404c, dir: 0xfff6e5, dirInt: 1.9, hemiInt: 1.25, fogDen: 0.0095 },
-  { t: 0.5, sky: 0x4c8dd4, fog: 0x99c2e8, hemiSky: 0xd8eeff, hemiGnd: 0x404552, dir: 0xffffff, dirInt: 2.05, hemiInt: 1.32, fogDen: 0.009 },
-  { t: 0.67, sky: 0x5b89be, fog: 0xa8bcd4, hemiSky: 0xd4e2f5, hemiGnd: 0x3a3b45, dir: 0xffe4bd, dirInt: 1.75, hemiInt: 1.18, fogDen: 0.0105 },
-  { t: 0.76, sky: 0x6b2c32, fog: 0xd16138, hemiSky: 0xff9a6c, hemiGnd: 0x30171a, dir: 0xff7538, dirInt: 1.45, hemiInt: 0.98, fogDen: 0.0125 },
-  { t: 0.84, sky: 0x181326, fog: 0x211426, hemiSky: 0x5c4268, hemiGnd: 0x170e18, dir: 0xaecbff, dirInt: 0.9, hemiInt: 0.78, fogDen: 0.0145 },
-  { t: 1.0, sky: 0x060812, fog: 0x090b16, hemiSky: 0x3b4970, hemiGnd: 0x110a14, dir: 0xb8d4ff, dirInt: 0.9, hemiInt: 0.72, fogDen: 0.0155 },
+  { t: 0.0, sky: 0x050710, fog: 0x080a14, hemiSky: 0x2f3c60, hemiGnd: 0x0d0912, dir: 0x9ab8e8, dirInt: 0.62, hemiInt: 0.48, fogDen: 0.0155 },
+  { t: 0.2, sky: 0x161224, fog: 0x221728, hemiSky: 0x5c425c, hemiGnd: 0x181014, dir: 0xe88e5a, dirInt: 0.68, hemiInt: 0.54, fogDen: 0.014 },
+  { t: 0.27, sky: 0x553644, fog: 0x9e5e44, hemiSky: 0xd99c80, hemiGnd: 0x2b1e1b, dir: 0xeb9e52, dirInt: 0.96, hemiInt: 0.66, fogDen: 0.012 },
+  { t: 0.36, sky: 0x426f9e, fog: 0x6f92b5, hemiSky: 0x9ec0de, hemiGnd: 0x2a303b, dir: 0xf2e8d5, dirInt: 1.22, hemiInt: 0.76, fogDen: 0.0095 },
+  { t: 0.5, sky: 0x38699e, fog: 0x698eb3, hemiSky: 0xa6c7e2, hemiGnd: 0x2e3340, dir: 0xf5f5f5, dirInt: 1.32, hemiInt: 0.82, fogDen: 0.009 },
+  { t: 0.67, sky: 0x42648f, fog: 0x7a8fa6, hemiSky: 0xa8bbd4, hemiGnd: 0x2a2c36, dir: 0xe6cca5, dirInt: 1.12, hemiInt: 0.72, fogDen: 0.0105 },
+  { t: 0.76, sky: 0x4f2028, fog: 0x9c462b, hemiSky: 0xd97d56, hemiGnd: 0x241215, dir: 0xe66530, dirInt: 0.98, hemiInt: 0.62, fogDen: 0.0125 },
+  { t: 0.84, sky: 0x120e1e, fog: 0x191020, hemiSky: 0x483354, hemiGnd: 0x120b14, dir: 0x92b2e8, dirInt: 0.64, hemiInt: 0.5, fogDen: 0.0145 },
+  { t: 1.0, sky: 0x050710, fog: 0x080a14, hemiSky: 0x2f3c60, hemiGnd: 0x0d0912, dir: 0x9ab8e8, dirInt: 0.62, hemiInt: 0.48, fogDen: 0.0155 },
 ];
 
 export function sampleCitySolarState(rawTime: number): CitySolarState {

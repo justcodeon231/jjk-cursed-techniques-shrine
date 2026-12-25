@@ -91,9 +91,9 @@ export class PostProcessingPipeline {
 
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(initialWidth, initialHeight),
-      0.34, // strength: crisp optical glow on emissives without blowing out asphalt
-      0.42, // radius
-      0.92, // threshold: only HDR cursed energy, magma, and neon bloom
+      0.22, // strength: subtle optical glow on cursed energy & neon only
+      0.38, // radius
+      1.18, // threshold: only HDR emissives (>1.18) bloom, never sky or concrete
     );
     this.composer.addPass(this.bloomPass);
 
@@ -146,8 +146,8 @@ export class PostProcessingPipeline {
     }
     if (this.bloomPass) {
       this.bloomPass.enabled = this.quality !== 'performance';
-      this.bloomPass.strength = this.quality === 'cinematic' ? 0.36 : 0.28;
-      this.bloomPass.radius = this.quality === 'cinematic' ? 0.44 : 0.35;
+      this.bloomPass.strength = this.quality === 'cinematic' ? 0.22 : 0.16;
+      this.bloomPass.radius = this.quality === 'cinematic' ? 0.38 : 0.3;
     }
     if (this.filmPass) {
       this.filmPass.enabled = this.quality === 'cinematic';

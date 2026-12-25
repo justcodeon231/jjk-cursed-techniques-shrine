@@ -454,29 +454,48 @@ export class TouchControls {
     isFlying = false,
     simpleDomainActive = false,
     simpleDomainCooldown = 0,
+    unlocks: { special1: boolean; domain: boolean; special2: boolean } = {
+      special1: true,
+      domain: true,
+      special2: true,
+    },
   ): void {
     // Sync dynamic sorcerer kanji & labels on all 5 technique buttons
     this.setBtnText(this.btnDismantle, hud.meta.primary.kanji, hud.meta.primary.label);
     this.setBtnText(this.btnCleave, hud.meta.secondary.kanji, hud.meta.secondary.label);
     this.setBtnText(
       this.btnFire,
-      hud.thermobaricReady ? '開' : hud.meta.special1.kanji,
-      hud.fireArrowCharging && hud.fireArrowCharge >= 0.99
-        ? 'MAX!'
-        : hud.thermobaricReady
-          ? 'IGNITE!'
-          : hud.meta.special1.label,
+      unlocks.special1 ? (hud.thermobaricReady ? '開' : hud.meta.special1.kanji) : '🔒',
+      !unlocks.special1
+        ? 'W2'
+        : hud.fireArrowCharging && hud.fireArrowCharge >= 0.99
+          ? 'MAX!'
+          : hud.thermobaricReady
+            ? 'IGNITE!'
+            : hud.meta.special1.label,
     );
     this.setBtnText(
       this.btnWorld,
-      hud.meta.special2.kanji,
-      hud.worldSlashChanting && hud.special2Charge >= 0.99 ? 'MAX!' : hud.meta.special2.label,
+      unlocks.special2 ? hud.meta.special2.kanji : '🔒',
+      !unlocks.special2
+        ? 'W4'
+        : hud.worldSlashChanting && hud.special2Charge >= 0.99
+          ? 'MAX!'
+          : hud.meta.special2.label,
     );
     this.setBtnText(
       this.btnDomain,
-      hud.meta.domain.kanji,
-      hud.domainBurnoutRemaining > 0 ? `${Math.ceil(hud.domainBurnoutRemaining)}s` : hud.meta.domain.label,
+      unlocks.domain ? hud.meta.domain.kanji : '🔒',
+      !unlocks.domain
+        ? 'W3'
+        : hud.domainBurnoutRemaining > 0
+          ? `${Math.ceil(hud.domainBurnoutRemaining)}s`
+          : hud.meta.domain.label,
     );
+
+    this.btnFire.classList.toggle('ability-locked', !unlocks.special1);
+    this.btnDomain.classList.toggle('ability-locked', !unlocks.domain);
+    this.btnWorld.classList.toggle('ability-locked', !unlocks.special2);
 
     this.btnCleave.classList.toggle('in-range', hud.cleaveInRange && !hud.cleaveHolding);
     this.btnCleave.classList.toggle('holding', hud.cleaveHolding);

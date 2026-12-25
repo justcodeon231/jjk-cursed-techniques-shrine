@@ -266,6 +266,7 @@ export class DestructibleProp implements CombatTarget {
 
 export type SolarSpeedMode = 'paused' | 'normal' | 'fast';
 export type TimePreset = 'dawn' | 'day' | 'sunset' | 'night';
+export type WeatherMode = 'clear' | 'rain' | 'storm';
 
 export interface CitySolarState {
   timeOfDay: number;
@@ -370,9 +371,13 @@ export class ArenaManager {
   private ambientMotes: THREE.Points | null = null;
   private moteTime = 0;
 
-  // Dynamic City Day–Night Solar Cycle
+  // Dynamic City Day–Night Solar Cycle + Weather (Clear / Rain / Storm)
   private timeOfDay = 0.24; // Starts at Golden Dawn so the sun visibly rises over the skyline!
   private solarSpeed: SolarSpeedMode = 'normal';
+  private weatherMode: WeatherMode = 'clear';
+  private rainLines: THREE.LineSegments | null = null;
+  private lightningFlash = 0;
+  private lightningCooldown = 5.5;
   private currentFogHex = ARENA_METAS.cityscape.baseFogHex;
   private cityHemi: THREE.HemisphereLight | null = null;
   private cityKeyLight: THREE.DirectionalLight | null = null;
@@ -383,7 +388,47 @@ export class ArenaManager {
 
   constructor(private readonly scene: THREE.Scene, initialArena: ArenaId = 'cityscape') {
     this.scene.add(this.root);
+    this.createRainCurtain();
     this.loadArena(initialArena);
+  }
+
+  private createRainCurtain(): void {
+    const streakCount = 380;
+    const positions = new Float32Array(streakCount * 6);
+    for (let i = 0; i < streakCount; i++) {
+      const x = (Math.random() - 0.5) * 44;
+      const y = Math.random() * 24;
+      const z = (Math.random() - 0.5) * 44;
+      positions[i * 6] = x;
+      positions[i * 6 + 1] = y;
+      positions[i * 6 + 2] = z;
+      positions[i * 6 + 3] = x + 0.14;
+      positions[i * 6 + 4] = y - 1.15;
+      positions[i * 6 + 5] = z + 0.08;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xaad4ff,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.rainLines = new THREE.LineSegments(geo, mat);
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+  }
+
+  public getWeatherMode(): WeatherMode {
+    return this.weatherMode;
+  }
+
+  public setWeatherMode(mode: WeatherMode): void {
+    this.weatherMode = mode;
+    if (this.rainLines) {
+      this.rainLines.visible = mode === 'rain' || mode === 'storm';
+    }
+    this.cityscape?.setWetRoad(mode === 'rain' || mode === 'storm');
   }
 
   public getMeta(): ArenaMeta {
@@ -944,6 +989,39 @@ export class ArenaManager {
         this.ambientMotes.position.y = Math.sin(this.moteTime * 0.8) * 0.25;
       }
       this.ambientMotes.rotation.y = this.moteTime * 0.025;
+    }
+
+    // Dynamic Rain / Storm Weather
+    if (this.rainLines && this.rainLines.visible) {
+      const px = playerPos?.x ?? 0;
+      const pz = playerPos?.z ?? 0;
+      this.rainLines.position.set(px, 0, pz);
+      const posAttr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const fall = (this.weatherMode === 'storm' ? 32 : 22) * dt;
+      for (let i = 0; i < arr.length; i += 6) {
+        arr[i + 1] -= fall;
+        arr[i + 4] -= fall;
+        if (arr[i + 1] < 0) {
+          arr[i + 1] += 24;
+          arr[i + 4] += 24;
+        }
+      }
+      posAttr.needsUpdate = true;
+
+      if (this.weatherMode === 'storm') {
+        this.lightningCooldown -= dt;
+        if (this.lightningCooldown <= 0) {
+          this.lightningFlash = 0.22;
+          this.lightningCooldown = 5.5 + Math.random() * 7.5;
+        }
+        if (this.lightningFlash > 0) {
+          this.lightningFlash -= dt;
+          if (this.cityKeyLight) {
+            this.cityKeyLight.intensity += 2.6 * (this.lightningFlash / 0.22);
+          }
+        }
+      }
     }
   }
 }

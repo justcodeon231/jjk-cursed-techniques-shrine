@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { HapticsEngine } from '../audio/Haptics';
 import { SoundEngine } from '../audio/SoundEngine';
+import { CivilianManager } from '../entities/CivilianManager';
 import { EnemyManager } from '../entities/EnemyManager';
 import { FirstPersonHands } from '../entities/FirstPersonHands';
 import { Player } from '../entities/Player';
 import { BindingVowSystem, type BindingVow } from '../systems/BindingVows';
+import { DomainClashSystem } from '../systems/DomainClashSystem';
 import {
   TechniqueRegistry,
   type CombatTarget,
@@ -16,7 +19,13 @@ import { MegumiTechnique } from '../techniques/MegumiTechnique';
 import { ModuloYujiTechnique } from '../techniques/ModuloYujiTechnique';
 import { ShrineTechnique } from '../techniques/ShrineTechnique';
 import { VfxManager } from '../vfx/VfxManager';
-import { ArenaManager, type ArenaId, type SolarSpeedMode, type TimePreset } from '../world/ArenaBiome';
+import {
+  ArenaManager,
+  type ArenaId,
+  type SolarSpeedMode,
+  type TimePreset,
+  type WeatherMode,
+} from '../world/ArenaBiome';
 import { CameraController } from './CameraController';
 import { InputManager } from './InputManager';
 import { TouchControls } from './TouchControls';
@@ -44,14 +53,17 @@ export class GameEngine {
   private readonly cameraCtrl: CameraController;
   private readonly fpHands: FirstPersonHands;
   private readonly audio: SoundEngine;
+  private readonly haptics: HapticsEngine;
   private readonly touch: TouchControls;
   private readonly input: InputManager;
   private readonly arena: ArenaManager;
   private readonly player: Player;
   private readonly enemies: EnemyManager;
+  private readonly civilians: CivilianManager;
   private readonly vfx: VfxManager;
   private readonly registry: TechniqueRegistry;
   private readonly vows: BindingVowSystem;
+  private readonly clash: DomainClashSystem;
 
   private state: GameState = 'title';
   private mode: GameMode = 'survival';
@@ -67,7 +79,8 @@ export class GameEngine {
   private kills = 0;
   private comboCount = 0;
   private comboTimer = 0;
-  private wavesSinceLastVow = 0;
+  private survivalElapsedSec = 0;
+  private unlockedTier = 1; // 1: Core, 2: Special 1, 3: Domain, 4: Special 2 Ultimate
   private titleOrbitAngle = 0.25;
   private rafId = 0;
   private toastTimer: number | null = null;
@@ -76,6 +89,9 @@ export class GameEngine {
   private readonly hudEl: HTMLElement;
   private readonly titleOverlay: HTMLElement;
   private readonly settingsDrawer: HTMLElement | null;
+  private readonly clashBarWrap: HTMLElement | null;
+  private readonly clashFillEl: HTMLElement | null;
+  private readonly clashPctEl: HTMLElement | null;
   private readonly vowOverlay: HTMLElement;
   private readonly vowCardsEl: HTMLElement;
   private readonly vowSubtitleEl: HTMLElement;
@@ -114,11 +130,14 @@ export class GameEngine {
   private readonly slotDomain: HTMLElement | null;
   private readonly btnMaxDomain: HTMLElement | null;
   private readonly btnToggleSound: HTMLElement | null;
+  private readonly btnToggleMusic: HTMLButtonElement | null;
+  private readonly btnToggleHaptics: HTMLButtonElement | null;
   private readonly btnToggleCam: HTMLButtonElement | null;
   private readonly btnFullscreen: HTMLButtonElement | null;
   private readonly btnTitleFullscreen: HTMLButtonElement | null;
   private readonly btnAimAssist: HTMLButtonElement | null;
   private readonly btnSolarSpeed: HTMLButtonElement | null;
+  private readonly btnWeather: HTMLButtonElement | null;
   private readonly fullscreenToast: HTMLElement | null;
   private readonly gameOverStats: HTMLElement;
 
@@ -148,13 +167,18 @@ export class GameEngine {
 
     this.cameraCtrl = new CameraController(this.camera);
     this.audio = new SoundEngine();
+    this.haptics = new HapticsEngine();
 
     this.arena = new ArenaManager(this.scene, this.loadSavedArena());
     this.player = new Player(this.scene);
     this.enemies = new EnemyManager(this.scene);
+    this.civilians = new CivilianManager(this.scene);
     this.vfx = new VfxManager(this.scene);
     this.vfx.setBaseFogHex(this.arena.getMeta().baseFogHex);
     this.vows = new BindingVowSystem();
+    this.clash = new DomainClashSystem();
+    this.attachBuildingCrashHook();
+    this.civilians.setEnabled(this.arena.isInfinite(), this.player.position);
 
     // Register all 5 playable Sorcerers
     this.registry = new TechniqueRegistry();
@@ -189,6 +213,9 @@ export class GameEngine {
     this.hudEl = this.mustGet('hud');
     this.titleOverlay = this.mustGet('title-overlay');
     this.settingsDrawer = document.getElementById('settings-drawer');
+    this.clashBarWrap = document.getElementById('clash-bar-wrap');
+    this.clashFillEl = document.getElementById('clash-fill');
+    this.clashPctEl = document.getElementById('clash-pct');
     this.vowOverlay = this.mustGet('vow-overlay');
     this.vowCardsEl = this.mustGet('vow-cards');
     this.vowSubtitleEl = this.mustGet('vow-subtitle');
@@ -227,13 +254,23 @@ export class GameEngine {
     this.slotDomain = document.getElementById('slot-domain');
     this.btnMaxDomain = document.getElementById('btn-max-domain');
     this.btnToggleSound = document.getElementById('btn-toggle-sound');
+    this.btnToggleMusic = document.getElementById('btn-toggle-music') as HTMLButtonElement | null;
+    this.btnToggleHaptics = document.getElementById('btn-toggle-haptics') as HTMLButtonElement | null;
     this.btnToggleCam = document.getElementById('btn-toggle-cam') as HTMLButtonElement | null;
     this.btnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement | null;
     this.btnTitleFullscreen = document.getElementById('btn-title-fullscreen') as HTMLButtonElement | null;
     this.btnAimAssist = document.getElementById('btn-aim-assist') as HTMLButtonElement | null;
     this.btnSolarSpeed = document.getElementById('btn-solar-speed') as HTMLButtonElement | null;
+    this.btnWeather = document.getElementById('btn-weather') as HTMLButtonElement | null;
     this.fullscreenToast = document.getElementById('fullscreen-toast');
     this.gameOverStats = this.mustGet('gameover-stats');
+
+    if (this.btnToggleHaptics) {
+      const on = this.haptics.isEnabled();
+      this.btnToggleHaptics.textContent = on ? 'ON' : 'OFF';
+      this.btnToggleHaptics.classList.toggle('active', on);
+      this.btnToggleHaptics.setAttribute('aria-pressed', String(on));
+    }
 
     this.selectSorcerer(this.loadSavedSorcerer());
     this.bindUi();
@@ -295,8 +332,36 @@ export class GameEngine {
     return 'sukuna';
   }
 
+  private attachBuildingCrashHook(): void {
+    if (!this.arena.cityscape) return;
+    this.arena.cityscape.onBuildingCrash = (impactPos, radius) => {
+      this.cameraCtrl.addTrauma(0.32);
+      this.haptics.pulse('heavy');
+      this.vfx.spawnShockwaveRing(impactPos, radius * 1.1, 0xffaa44);
+      this.civilians.triggerPanicNear(impactPos, radius * 3.2);
+      for (const enemy of this.enemies.enemies) {
+        if (!enemy.isAlive) continue;
+        const d = Math.hypot(enemy.position.x - impactPos.x, enemy.position.z - impactPos.z);
+        if (d <= radius + enemy.radius) {
+          const away = enemy.position.clone().sub(impactPos).setY(0).normalize();
+          enemy.applyKnockback(away, 14);
+          enemy.applyStun(0.8);
+          const hitPos = enemy.position.clone().add(new THREE.Vector3(0, enemy.height * 0.5, 0));
+          const res = enemy.takeDamage(110, 'cleave');
+          this.vfx.spawnDamagePopup(hitPos, `${res.dealt} CRUSHED!`, 'fire');
+          if (res.killed) {
+            this.kills++;
+            this.vfx.spawnDicedShatter(enemy, false, 1.0);
+          }
+        }
+      }
+    };
+  }
+
   private selectArena(arenaId: ArenaId): void {
     this.arena.loadArena(arenaId);
+    this.attachBuildingCrashHook();
+    this.civilians.setEnabled(this.arena.isInfinite(), this.player.position);
     this.vfx.setBaseFogHex(this.arena.getMeta().baseFogHex);
     try {
       window.localStorage.setItem(ARENA_STORAGE_KEY, arenaId);
@@ -419,6 +484,23 @@ export class GameEngine {
         this.btnToggleSound.classList.toggle('active', !muted);
       }
     });
+    this.btnToggleMusic?.addEventListener('click', () => {
+      this.audio.unlock();
+      const on = this.audio.toggleMusic();
+      if (this.btnToggleMusic) {
+        this.btnToggleMusic.textContent = on ? 'ON' : 'OFF';
+        this.btnToggleMusic.setAttribute('aria-pressed', String(on));
+        this.btnToggleMusic.classList.toggle('active', on);
+      }
+    });
+    this.btnToggleHaptics?.addEventListener('click', () => {
+      const on = this.haptics.toggle();
+      if (this.btnToggleHaptics) {
+        this.btnToggleHaptics.textContent = on ? 'ON' : 'OFF';
+        this.btnToggleHaptics.setAttribute('aria-pressed', String(on));
+        this.btnToggleHaptics.classList.toggle('active', on);
+      }
+    });
     this.btnToggleCam?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.audio.unlock();
@@ -455,6 +537,16 @@ export class GameEngine {
       }
     });
 
+    this.btnWeather?.addEventListener('click', () => {
+      const order: WeatherMode[] = ['clear', 'rain', 'storm'];
+      const next = order[(order.indexOf(this.arena.getWeatherMode()) + 1) % order.length];
+      this.arena.setWeatherMode(next);
+      if (this.btnWeather) {
+        this.btnWeather.textContent = next.toUpperCase();
+        this.btnWeather.classList.toggle('active', next !== 'clear');
+      }
+    });
+
     document.querySelectorAll<HTMLButtonElement>('.time-preset-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const preset = btn.dataset.time as TimePreset | undefined;
@@ -475,8 +567,23 @@ export class GameEngine {
     document.getElementById('btn-spawn-agile')?.addEventListener('click', () => {
       this.enemies.spawnInFront('agile', this.player.position, this.cameraCtrl.getHorizontalForward(), 8.5);
     });
+    document.getElementById('btn-spawn-speedster')?.addEventListener('click', () => {
+      this.enemies.spawnInFront('speedster', this.player.position, this.cameraCtrl.getHorizontalForward(), 9.5);
+    });
+    document.getElementById('btn-spawn-finger')?.addEventListener('click', () => {
+      this.enemies.spawnInFront('finger_bearer', this.player.position, this.cameraCtrl.getHorizontalForward(), 12.0);
+    });
+    document.getElementById('btn-spawn-volcano')?.addEventListener('click', () => {
+      this.enemies.spawnInFront('volcano_boss', this.player.position, this.cameraCtrl.getHorizontalForward(), 12.5);
+    });
+    document.getElementById('btn-spawn-soul')?.addEventListener('click', () => {
+      this.enemies.spawnInFront('soul_boss', this.player.position, this.cameraCtrl.getHorizontalForward(), 12.5);
+    });
+    document.getElementById('btn-spawn-forest')?.addEventListener('click', () => {
+      this.enemies.spawnInFront('forest_boss', this.player.position, this.cameraCtrl.getHorizontalForward(), 12.5);
+    });
     document.getElementById('btn-spawn-boss')?.addEventListener('click', () => {
-      this.enemies.spawnInFront('boss', this.player.position, this.cameraCtrl.getHorizontalForward(), 11.5);
+      this.enemies.spawnInFront('boss', this.player.position, this.cameraCtrl.getHorizontalForward(), 12.5);
     });
     document.getElementById('btn-reset-pillars')?.addEventListener('click', () => {
       this.arena.resetProps();
@@ -484,6 +591,7 @@ export class GameEngine {
     this.btnMaxDomain?.addEventListener('click', () => this.toggleSandboxPower());
     document.getElementById('btn-clear-curses')?.addEventListener('click', () => {
       this.enemies.clearLiveNonDummies();
+      this.clash.reset();
     });
   }
 
@@ -573,21 +681,29 @@ export class GameEngine {
     this.btnMaxDomain?.classList.toggle('active', this.player.infiniteCe);
   }
 
-  private handleWaveCleared(clearedWave: number): void {
-    // Randomized Binding Vows (NOT after every wave!):
-    // Guaranteed after Boss waves (3, 6, 9...), otherwise 45% random chance (with 2-wave pity).
-    const isBossCleared = clearedWave % 3 === 0;
-    const offerVow = isBossCleared || this.wavesSinceLastVow >= 2 || Math.random() < 0.45;
+  private getSurvivalUnlocks(): { special1: boolean; domain: boolean; special2: boolean } {
+    if (this.mode === 'sandbox') {
+      return { special1: true, domain: true, special2: true };
+    }
+    const w = this.enemies.wave;
+    const t = this.survivalElapsedSec;
+    return {
+      special1: w >= 2 || t >= 45,
+      domain: w >= 3 || t >= 90,
+      special2: w >= 4 || t >= 150,
+    };
+  }
 
-    if (!offerVow) {
-      this.wavesSinceLastVow++;
+  private handleWaveCleared(clearedWave: number): void {
+    // Rare & unpredictable Binding Vow: only manifests when the hidden 5–10 minute timer expires!
+    if (!this.vows.isVowReadyToManifest()) {
       this.player.heal(25);
       this.player.refundCe(40);
       this.enemies.startNextWaveAfterVow(this.player.position, this.arena.isInfinite());
       return;
     }
 
-    this.wavesSinceLastVow = 0;
+    this.vows.rollNextVowTimer();
     this.openBindingVowDraft(clearedWave);
   }
 
@@ -597,13 +713,15 @@ export class GameEngine {
     this.input.exitPointerLock();
     this.audio.stopCleaveHold();
 
+    const active = this.registry.getActive();
+    const activeName = active?.meta.sorcererName ?? 'Sorcerer';
     const nextWave = clearedWave + 1;
     const bossIncoming = nextWave % 3 === 0;
     this.vowSubtitleEl.textContent = bossIncoming
-      ? `Wave ${clearedWave} cleared. SPECIAL-GRADE ADAPTING BOSS approaches on Wave ${nextWave} — accept a Binding Vow:`
-      : `A rare Binding Vow manifests after Wave ${clearedWave}. Choose one before Wave ${nextWave}:`;
+      ? `A rare ${activeName} Binding Vow manifests! Special-Grade Boss approaches on Wave ${nextWave}:`
+      : `A rare ${activeName} Binding Vow manifests after Wave ${clearedWave}. Choose one before Wave ${nextWave}:`;
 
-    const choices: BindingVow[] = this.vows.rollChoices(3);
+    const choices: BindingVow[] = this.vows.rollChoices(3, active?.id);
     this.vowCardsEl.innerHTML = '';
     for (const vow of choices) {
       const card = document.createElement('button');
@@ -645,7 +763,8 @@ export class GameEngine {
     this.kills = 0;
     this.comboCount = 0;
     this.comboTimer = 0;
-    this.wavesSinceLastVow = 0;
+    this.survivalElapsedSec = 0;
+    this.unlockedTier = mode === 'sandbox' ? 4 : 1;
     this.hitStopTimer = 0;
     this.prevPrimary = false;
     this.prevSecondary = false;
@@ -653,9 +772,11 @@ export class GameEngine {
     this.prevWorld = false;
 
     this.vows.reset();
+    this.clash.reset();
     this.vfx.clearTransient();
     this.arena.resetProps();
     this.player.reset();
+    this.civilians.reset(this.player.position, this.arena.isInfinite());
     this.player.setBodyVisible(this.cameraCtrl.mode === 'third_person');
     this.fpHands.setVisible(this.cameraCtrl.mode === 'first_person');
     this.player.infiniteCe = false;
@@ -781,6 +902,25 @@ export class GameEngine {
 
     const dt = rawDt;
 
+    // Progressive Survival Ability Unlocks & Rare 5-10 min Binding Vow timer
+    if (this.mode === 'survival') {
+      this.survivalElapsedSec += dt;
+      this.vows.tickSurvivalTimer(dt);
+    }
+    const unlocks = this.getSurvivalUnlocks();
+    const currentTier = unlocks.special2 ? 4 : unlocks.domain ? 3 : unlocks.special1 ? 2 : 1;
+    if (currentTier > this.unlockedTier && activeTech) {
+      this.unlockedTier = currentTier;
+      const unlockedName =
+        currentTier === 2
+          ? activeTech.meta.special1.label
+          : currentTier === 3
+            ? activeTech.meta.domain.label
+            : activeTech.meta.special2.label;
+      this.vfx.triggerDomainBanner(true, '術式覚醒 · AWAKENED', `${unlockedName} UNLOCKED!`);
+      this.haptics.pulse('heavy');
+    }
+
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) this.comboCount = 0;
@@ -822,6 +962,10 @@ export class GameEngine {
       addTrauma: (amt) => this.cameraCtrl.addTrauma(amt),
       triggerHitStop: (dur) => {
         this.hitStopTimer = Math.max(this.hitStopTimer, dur);
+        if (dur >= 0.08) {
+          this.vfx.triggerMangaImpactFrame(0.095);
+          this.haptics.pulse('heavy');
+        }
       },
       setPlayerPose: (pose) => {
         this.player.setPose(pose);
@@ -832,6 +976,10 @@ export class GameEngine {
         this.comboCount++;
         this.comboTimer = 3.6;
         if (killed) this.kills++;
+        this.haptics.pulse(killed ? 'cleave' : 'slash');
+        if (this.clash.isClashing()) {
+          this.clash.pushPlayerAdvantage(killed ? 14 : 9);
+        }
       },
       vfx: this.vfx,
       audio: this.audio,
@@ -841,6 +989,7 @@ export class GameEngine {
     if (snap.flightTogglePressed && this.player.canFly()) {
       const flying = this.player.toggleFlight();
       this.audio.playDash();
+      this.haptics.pulse('slash');
       this.vfx.spawnShockwaveRing(this.player.position, 4.2, 0x38bdf8);
       this.vfx.spawnDamagePopup(
         this.player.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
@@ -853,6 +1002,7 @@ export class GameEngine {
     if (snap.simpleDomainPressed) {
       if (this.player.activateSimpleDomain()) {
         this.audio.playSimpleDomainCounter();
+        this.haptics.pulse('counter');
         this.vfx.spawnShockwaveRing(this.player.position, this.player.simpleDomainRadius, 0x7dd3fc);
         this.vfx.spawnDamagePopup(
           this.player.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
@@ -872,36 +1022,78 @@ export class GameEngine {
         .addScaledVector(camFwd, -snap.moveZ);
       if (this.player.tryDash(moveWorld, camFwd)) {
         this.audio.playDash();
+        this.haptics.pulse('slash');
         this.cameraCtrl.addTrauma(0.12);
         if (this.vows.modifiers.dashFurnaceBonus > 0) {
           activeTech?.addBonusHeat?.(this.vows.modifiers.dashFurnaceBonus);
         }
         if (perfectWindow) {
           activeTech?.triggerPerfectDodgeZone?.(ctx);
+          this.vfx.triggerMangaImpactFrame(0.09);
+          this.haptics.pulse('heavy');
         }
       }
     }
+
+    const fireHeld = unlocks.special1 && snap.fireHeld;
+    const worldHeld = unlocks.special2 && snap.worldHeld;
+    const domainPressed = unlocks.domain && snap.domainPressed;
 
     if (activeTech) {
       if (snap.primaryHeld && !this.prevPrimary) activeTech.onPrimaryStart(ctx);
       if (!snap.primaryHeld && this.prevPrimary) activeTech.onPrimaryEnd(ctx);
 
       if (snap.secondaryHeld && !this.prevSecondary) activeTech.onSecondaryStart(ctx);
-      if (!snap.secondaryHeld && this.prevSecondary) activeTech.onSecondaryEnd(ctx);
+      if (!snap.secondaryHeld && this.prevSecondary) {
+        activeTech.onSecondaryEnd(ctx);
+        if (activeTech.id === 'gojo' || activeTech.id === 'megumi') {
+          this.arena.cityscape?.applyRubbleBlast(aim.point, 13, 23);
+        }
+      }
 
-      if (snap.fireHeld && !this.prevFire) activeTech.onFireArrowStart(ctx);
-      if (!snap.fireHeld && this.prevFire) activeTech.onFireArrowEnd(ctx);
+      if (fireHeld && !this.prevFire) activeTech.onFireArrowStart(ctx);
+      if (!fireHeld && this.prevFire) {
+        activeTech.onFireArrowEnd(ctx);
+        this.arena.cityscape?.applyRubbleBlast(aim.point, 15, 25);
+        this.civilians.triggerPanicNear(aim.point, 20);
+        this.handleVillainCollateral(activeTech.id, aim.point, 7.5);
+      }
 
-      if (snap.worldHeld && !this.prevWorld) activeTech.onWorldSlashStart(ctx);
-      if (!snap.worldHeld && this.prevWorld) activeTech.onWorldSlashEnd(ctx);
+      if (worldHeld && !this.prevWorld) activeTech.onWorldSlashStart(ctx);
+      if (!worldHeld && this.prevWorld) {
+        activeTech.onWorldSlashEnd(ctx);
+        this.arena.cityscape?.applyRubbleBlast(aim.point, 18, 28);
+        this.civilians.triggerPanicNear(aim.point, 24);
+        this.handleVillainCollateral(activeTech.id, aim.point, 9.0);
+      }
 
-      if (snap.domainPressed) activeTech.onDomainActivate(ctx);
+      if (domainPressed) {
+        if (this.clash.phase === 'enemy_domain') {
+          const hudNow = activeTech.getHudState();
+          if (hudNow.domainReady || this.player.infiniteCe || this.player.consumeCe(25)) {
+            this.clash.triggerClash(activeTech.accentColor);
+            this.vfx.triggerDomainBanner(true, '領域の押し合い', 'DOMAIN CLASH! LAND HITS TO OVERWHELM!');
+            this.vfx.triggerMangaImpactFrame(0.11);
+            this.cameraCtrl.addTrauma(0.5);
+            this.haptics.pulse('heavy');
+          }
+        } else {
+          activeTech.onDomainActivate(ctx);
+          this.civilians.triggerPanicNear(this.player.position, 28);
+        }
+      }
+
+      // Gojo Lapse Blue pulls loose concrete rubble into a swirling vortex!
+      if (activeTech.id === 'gojo' && snap.primaryHeld) {
+        this.arena.cityscape?.applyRubblePull(aim.point, 13, 28, dt);
+      }
+
       activeTech.update(dt, ctx);
     }
     this.prevPrimary = snap.primaryHeld;
     this.prevSecondary = snap.secondaryHeld;
-    this.prevFire = snap.fireHeld;
-    this.prevWorld = snap.worldHeld;
+    this.prevFire = fireHeld;
+    this.prevWorld = worldHeld;
 
     const techHud = activeTech?.getHudState();
     const zoneMult = (techHud?.zoneTimer ?? 0) > 0 ? 1.2 : 1.0;
@@ -936,6 +1128,7 @@ export class GameEngine {
       this.vfx.spawnSimpleDomainCounterSlash(this.player.position, intruder.position);
       this.vfx.spawnDamagePopup(hitPos, `${res.dealt} 簡易領域 COUNTER!`, 'world');
       this.audio.playSimpleDomainCounter();
+      this.haptics.pulse('counter');
       this.cameraCtrl.addTrauma(0.18);
       this.comboCount++;
       this.comboTimer = 3.6;
@@ -945,23 +1138,121 @@ export class GameEngine {
       }
     });
 
+    const applyPlayerDamage = (dmg: number) => {
+      if (this.mode === 'sandbox' && this.player.infiniteCe) return;
+      const scaled = Math.round(dmg * this.vows.modifiers.enemyDamageTakenMult);
+      if (this.player.takeDamage(scaled)) {
+        this.damageFlashTimer = 0.25;
+        this.cameraCtrl.addTrauma(0.28);
+        this.haptics.pulse('cleave');
+        if (this.player.hp <= 0 && this.mode === 'survival') this.triggerGameOver();
+      }
+    };
+
     this.enemies.update(
       dt,
       this.mode,
       this.player.position,
       this.arena.halfSize,
-      (dmg) => {
-        if (this.mode === 'sandbox' && this.player.infiniteCe) return;
-        const scaled = Math.round(dmg * this.vows.modifiers.enemyDamageTakenMult);
-        if (this.player.takeDamage(scaled)) {
-          this.damageFlashTimer = 0.25;
-          this.cameraCtrl.addTrauma(0.28);
-          if (this.player.hp <= 0 && this.mode === 'survival') this.triggerGameOver();
-        }
-      },
+      applyPlayerDamage,
       (clearedWave) => this.handleWaveCleared(clearedWave),
       this.arena.isInfinite(),
+      (domainEv) => {
+        if (
+          this.clash.startEnemyDomain(
+            domainEv.ownerId,
+            domainEv.origin,
+            26,
+            domainEv.titleJp ?? '領域展開',
+            domainEv.titleEn ?? 'ENEMY DOMAIN',
+            domainEv.colorHex,
+          )
+        ) {
+          this.vfx.triggerDomainBanner(
+            true,
+            domainEv.titleJp ?? '領域展開',
+            `${domainEv.titleEn ?? 'ENEMY DOMAIN'} · USE SIMPLE DOMAIN OR CLASH!`,
+          );
+          this.cameraCtrl.addTrauma(0.45);
+          this.haptics.pulse('heavy');
+          this.civilians.triggerPanicNear(domainEv.origin, 32);
+        }
+      },
+      (deadEnemy) => {
+        this.clash.cancelIfOwnerDead(deadEnemy.id);
+        const sorcId = activeTech?.id;
+        if (sorcId === 'yuji' || sorcId === 'gojo' || sorcId === 'megumi') {
+          if (this.civilians.checkHeroicRescue(deadEnemy.position)) {
+            this.player.refundCe(15);
+            this.vfx.spawnDamagePopup(
+              this.player.position.clone().add(new THREE.Vector3(0, 2.3, 0)),
+              '+15 CE RESCUE!',
+              'world',
+            );
+          }
+        }
+      },
+      this.player.simpleDomainActive,
     );
+
+    // Update Domain Clash tug-of-war & split-sky dome visuals
+    const clashEvent = this.clash.update(dt, this.player.position, this.player.simpleDomainActive);
+    if (clashEvent) {
+      if (clashEvent.type === 'player_won') {
+        this.vfx.triggerMangaImpactFrame(0.12);
+        this.vfx.triggerDomainBanner(true, '領域崩壊', 'ENEMY DOMAIN SHATTERED! BOSS IN CT BURNOUT');
+        this.vfx.spawnShockwaveRing(this.player.position, 24, activeTech?.accentColor ?? 0x38bdf8);
+        this.haptics.pulse('clash_win');
+        this.cameraCtrl.addTrauma(0.6);
+        this.player.refundCe(40);
+        const owner = this.enemies.enemies.find((e) => e.id === clashEvent.ownerId);
+        owner?.applyStun(5.0);
+      } else if (clashEvent.type === 'enemy_won') {
+        this.vfx.triggerDomainBanner(true, '領域敗北', 'DOMAIN OVERWHELMED!');
+        applyPlayerDamage(22);
+      } else if (clashEvent.type === 'enemy_tick') {
+        applyPlayerDamage(10);
+      }
+    }
+    this.vfx.updateEnemyDomainVisuals(
+      this.clash.isEnemyDomainActive(),
+      this.clash.center,
+      this.clash.radius,
+      this.clash.enemyColorHex,
+      this.clash.isClashing(),
+      this.clash.playerColorHex,
+      this.clash.clashBalance,
+    );
+
+    // Weaponized Physics Rubble (flying building debris deals collateral damage to curses!)
+    this.arena.cityscape?.updateLooseRubble(dt, targets, (target, hitPos, dir) => {
+      target.applyKnockback?.(dir, 14);
+      target.applyStun?.(0.45);
+      const res = target.takeDamage(65, 'cleave', hitPos);
+      this.vfx.spawnDamagePopup(hitPos, `${res.dealt} RUBBLE!`, 'fire');
+      this.haptics.pulse('cleave');
+      this.comboCount++;
+      this.comboTimer = 3.6;
+      if (res.killed) {
+        this.kills++;
+        this.vfx.spawnDicedShatter(target, false, 1.0);
+      }
+    });
+
+    // Reactive Endless City Civilians
+    if (this.arena.isInfinite()) {
+      const threats = this.enemies.enemies.filter((e) => e.isAlive && !e.isDummy).map((e) => e.position);
+      this.civilians.update(dt, this.player.position, threats);
+    }
+
+    // Adaptive Procedural Battle Music
+    const intensity = this.clash.isEnemyDomainActive()
+      ? 'clash'
+      : this.enemies.hasLivingBoss()
+        ? 'boss'
+        : 'normal';
+    this.audio.setMusicIntensity(intensity);
+    this.audio.updateMusic(dt, true);
 
     this.arena.update(dt, this.player.position);
     this.vfx.setBaseFogHex(this.arena.getCurrentFogHex());
@@ -981,7 +1272,20 @@ export class GameEngine {
     );
     this.vfx.update(dt, this.camera, window.innerWidth, window.innerHeight);
 
-    this.syncHud(snap.pointerLocked);
+    this.syncHud(snap.pointerLocked, unlocks);
+  }
+
+  private handleVillainCollateral(sorcId: SorcererId, center: THREE.Vector3, radius: number): void {
+    if (sorcId !== 'sukuna' && sorcId !== 'geto') return;
+    const caught = this.civilians.checkBlastCasualties(center, radius);
+    if (caught > 0) {
+      this.registry.getActive()?.addBonusHeat?.(caught * 12);
+      this.vfx.spawnDamagePopup(
+        center.clone().add(new THREE.Vector3(0, 2.4, 0)),
+        `SHIBUYA COLLATERAL ×${caught}`,
+        'fire',
+      );
+    }
   }
 
   private triggerGameOver(): void {
@@ -994,7 +1298,10 @@ export class GameEngine {
     this.gameOverOverlay.classList.remove('hidden');
   }
 
-  private syncHud(pointerLocked: boolean): void {
+  private syncHud(
+    pointerLocked: boolean,
+    unlocks = { special1: true, domain: true, special2: true },
+  ): void {
     const hpPct = (this.player.hp / this.player.maxHp) * 100;
     const cePct = (this.player.ce / this.player.maxCe) * 100;
     this.hpFill.style.width = `${hpPct}%`;
@@ -1010,6 +1317,17 @@ export class GameEngine {
 
     this.zoneBadge.classList.toggle('hidden', techHud.zoneTimer <= 0);
     if (techHud.zoneTimer > 0) this.zoneBadge.textContent = `黒閃 ${techHud.zoneTimer.toFixed(0)}s`;
+
+    // Domain Clash Tug-of-War HUD bar
+    if (this.clashBarWrap) {
+      const showClash = this.clash.isClashing();
+      this.clashBarWrap.classList.toggle('hidden', !showClash);
+      if (showClash) {
+        const pct = Math.round(this.clash.clashBalance);
+        if (this.clashFillEl) this.clashFillEl.style.width = `${pct}%`;
+        if (this.clashPctEl) this.clashPctEl.textContent = `${pct}%`;
+      }
+    }
 
     const domainPct = techHud.domainActive
       ? 100
@@ -1095,14 +1413,26 @@ export class GameEngine {
 
     this.slotCleave?.classList.toggle('ready', techHud.cleaveInRange && !techHud.cleaveHolding);
     this.slotCleave?.classList.toggle('active', techHud.cleaveHolding);
-    this.slotFire?.classList.toggle('ready', techHud.fireArrowReady || Boolean(techHud.thermobaricReady));
+    this.slotFire?.classList.toggle('ability-locked', !unlocks.special1);
+    this.slotFire?.classList.toggle('ready', unlocks.special1 && (techHud.fireArrowReady || Boolean(techHud.thermobaricReady)));
     if (this.slotFirePct) {
-      this.slotFirePct.textContent = techHud.thermobaricReady ? '開 READY' : `${Math.floor(techHud.furnaceMeter)}%`;
+      this.slotFirePct.textContent = !unlocks.special1
+        ? '🔒 W2'
+        : techHud.thermobaricReady
+          ? '開 READY'
+          : `${Math.floor(techHud.furnaceMeter)}%`;
     }
-    this.slotWorld?.classList.toggle('domain-ready', techHud.worldSlashReady);
-    if (this.slotWorldPct) this.slotWorldPct.textContent = `${Math.floor(techHud.worldSlashMeter)}%`;
+    this.slotWorld?.classList.toggle('ability-locked', !unlocks.special2);
+    this.slotWorld?.classList.toggle('domain-ready', unlocks.special2 && techHud.worldSlashReady);
+    if (this.slotWorldPct) {
+      this.slotWorldPct.textContent = !unlocks.special2 ? '🔒 W4' : `${Math.floor(techHud.worldSlashMeter)}%`;
+    }
     this.slotSd?.classList.toggle('ready', this.player.simpleDomainActive);
-    this.slotDomain?.classList.toggle('domain-ready', techHud.domainReady || techHud.domainActive);
+    this.slotDomain?.classList.toggle('ability-locked', !unlocks.domain);
+    this.slotDomain?.classList.toggle(
+      'domain-ready',
+      unlocks.domain && (techHud.domainReady || techHud.domainActive || this.clash.phase === 'enemy_domain'),
+    );
 
     const showHint = !this.touch.isVisible() && !pointerLocked && this.state === 'playing';
     this.pointerHint.classList.toggle('hidden', !showHint);
@@ -1114,6 +1444,7 @@ export class GameEngine {
       this.player.isFlying,
       this.player.simpleDomainActive,
       this.player.simpleDomainCooldown,
+      unlocks,
     );
   }
 
@@ -1127,6 +1458,11 @@ export class GameEngine {
       sector: this.arena.getSectorLabel(),
       timeOfDay: this.arena.getTimeOfDay(),
       timeLabel: this.arena.getTimeLabel(),
+      weather: this.arena.getWeatherMode(),
+      clashPhase: this.clash.phase,
+      clashBalance: this.clash.clashBalance,
+      unlockedTier: this.unlockedTier,
+      civiliansActive: this.civilians.civilians.filter((c) => c.alive).length,
       cameraMode: this.cameraCtrl.mode,
       aimAssistMode: this.cameraCtrl.aimAssistMode,
       isFlying: this.player.isFlying,

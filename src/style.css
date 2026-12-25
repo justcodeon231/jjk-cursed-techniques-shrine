@@ -2137,3 +2137,65 @@ body,
     bottom: calc(134px + env(safe-area-inset-bottom));
   }
 }
+
+/* =========================================================
+   Phase 5: Manga Ink Impact Frames, Domain Clash Tug-of-War Bar,
+   and Progressive Survival Unlock Lock Badges
+   ========================================================= */
+#app.manga-impact {
+  filter: contrast(2.8) grayscale(1) invert(1);
+}
+
+#clash-bar-wrap {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 28;
+  width: min(320px, 78vw);
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(12, 8, 16, 0.86);
+  border: 1px solid rgba(255, 110, 64, 0.65);
+  box-shadow: 0 0 24px rgba(255, 60, 40, 0.45);
+  text-align: center;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+
+.clash-title {
+  font-family: var(--font-jp);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #fff3c4;
+  margin-bottom: 5px;
+}
+
+.clash-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 70, 20, 0.85), rgba(140, 20, 10, 0.9));
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.clash-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #ffffff);
+  box-shadow: 0 0 12px #ffffff;
+  transition: width 0.08s linear;
+}
+
+.clash-sub {
+  margin-top: 4px;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--bone);
+}
+
+.ability-locked {
+  opacity: 0.36 !important;
+  filter: grayscale(0.9);
+}

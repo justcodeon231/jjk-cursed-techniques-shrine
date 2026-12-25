@@ -1,7 +1,29 @@
 import * as THREE from 'three';
 import type { CombatTarget, DamageResult, DamageSource } from '../techniques/CursedTechnique';
 
-export type EnemyKind = 'grunt' | 'armored' | 'agile' | 'boss' | 'dummy' | 'armored_dummy';
+export type EnemyKind =
+  | 'grunt'
+  | 'armored'
+  | 'agile'
+  | 'finger_bearer'
+  | 'speedster'
+  | 'boss'
+  | 'volcano_boss'
+  | 'soul_boss'
+  | 'forest_boss'
+  | 'dummy'
+  | 'armored_dummy';
+
+export interface EnemySpecialEvent {
+  type: 'projectile' | 'hazard_pool' | 'summon_adds' | 'enemy_domain';
+  ownerId: string;
+  origin: THREE.Vector3;
+  direction?: THREE.Vector3;
+  damage: number;
+  colorHex: number;
+  titleJp?: string;
+  titleEn?: string;
+}
 
 interface EnemyStats {
   name: string;
@@ -57,6 +79,32 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyStats> = {
     bodyColor: 0x171b24,
     accentColor: 0xff4f6d,
   },
+  finger_bearer: {
+    name: 'Finger Bearer',
+    maxHp: 260,
+    armor: 0.25,
+    radius: 0.88,
+    height: 2.65,
+    speed: 3.8,
+    attackRange: 2.5,
+    attackDamage: 16,
+    attackCooldown: 1.5,
+    bodyColor: 0xd8cfc4,
+    accentColor: 0xff5a1f,
+  },
+  speedster: {
+    name: 'Heavenly Assassin',
+    maxHp: 220,
+    armor: 0.1,
+    radius: 0.65,
+    height: 2.05,
+    speed: 8.6,
+    attackRange: 2.4,
+    attackDamage: 16,
+    attackCooldown: 0.85,
+    bodyColor: 0x141720,
+    accentColor: 0xe2e8f0,
+  },
   boss: {
     name: 'Adapting General',
     maxHp: 920,
@@ -69,6 +117,45 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyStats> = {
     attackCooldown: 1.85,
     bodyColor: 0xd9d4cb,
     accentColor: 0xdfb15b,
+  },
+  volcano_boss: {
+    name: 'Volcanic Disaster',
+    maxHp: 980,
+    armor: 0.36,
+    radius: 1.25,
+    height: 3.55,
+    speed: 4.1,
+    attackRange: 3.2,
+    attackDamage: 24,
+    attackCooldown: 1.7,
+    bodyColor: 0x3b231e,
+    accentColor: 0xff5a1f,
+  },
+  soul_boss: {
+    name: 'Soul Transfigurer',
+    maxHp: 880,
+    armor: 0.28,
+    radius: 1.1,
+    height: 3.3,
+    speed: 4.8,
+    attackRange: 3.4,
+    attackDamage: 22,
+    attackCooldown: 1.45,
+    bodyColor: 0xcbd5e1,
+    accentColor: 0x818cf8,
+  },
+  forest_boss: {
+    name: 'Calamity Forest',
+    maxHp: 1120,
+    armor: 0.55,
+    radius: 1.38,
+    height: 4.2,
+    speed: 2.9,
+    attackRange: 3.6,
+    attackDamage: 28,
+    attackCooldown: 1.95,
+    bodyColor: 0xe2ded5,
+    accentColor: 0x22c55e,
   },
   dummy: {
     name: 'Training Dummy',
@@ -139,6 +226,8 @@ export class Enemy implements CombatTarget {
   private flashTimer = 0;
   private attackTimer = 0;
   private telegraphTimer = 0;
+  private specialCooldown = 3.2;
+  private domainCooldown = 8.5;
   private strafeSign = Math.random() > 0.5 ? 1 : -1;
   private bobPhase = Math.random() * Math.PI * 2;
   private respawnTimer = 0;
@@ -161,7 +250,8 @@ export class Enemy implements CombatTarget {
     this.radius = this.stats.radius;
     this.height = this.stats.height;
     this.isDummy = kind === 'dummy' || kind === 'armored_dummy';
-    this.isBoss = kind === 'boss';
+    this.isBoss =
+      kind === 'boss' || kind === 'volcano_boss' || kind === 'soul_boss' || kind === 'forest_boss';
     this.position = spawnPos.clone();
     this.spawnOrigin = spawnPos.clone();
     this.group.position.copy(this.position);
@@ -172,8 +262,30 @@ export class Enemy implements CombatTarget {
       metalness: this.armor > 0.4 ? 0.52 : 0.15,
     });
     const accentMat = new THREE.MeshBasicMaterial({ color: this.stats.accentColor });
+    const silverMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.85,
+      roughness: 0.22,
+    });
+
+    const addBossRing = (color: number) => {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.6, this.stats.attackRange, 36),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.48,
+          side: THREE.DoubleSide,
+        }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.05;
+      ring.visible = false;
+      return ring;
+    };
 
     if (kind === 'boss') {
+      // Upgraded Adapting General (Mahoraga): winged head fins, Sword of Extermination, Golden Dharma Wheel
       const torso = new THREE.Mesh(new THREE.BoxGeometry(1.65, 2.1, 1.15), this.bodyMat);
       torso.position.y = 2.05;
       torso.castShadow = true;
@@ -184,10 +296,22 @@ export class Enemy implements CombatTarget {
       sash.position.y = 0.75;
       const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), this.bodyMat);
       head.position.y = 3.45;
+      const finL = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.16, 0.25), this.bodyMat);
+      finL.position.set(-0.62, 3.55, 0.05);
+      finL.rotation.z = 0.32;
+      const finR = finL.clone();
+      finR.position.x = 0.62;
+      finR.rotation.z = -0.32;
       const armL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.8, 0.45), this.bodyMat);
       armL.position.set(-1.15, 2.0, 0);
-      const armR = armL.clone();
-      armR.position.x = 1.15;
+      const armR = new THREE.Group();
+      armR.position.set(1.15, 2.4, 0);
+      const armRMesh = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.8, 0.45), this.bodyMat);
+      armRMesh.position.y = -0.4;
+      const sword = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.2, 0.34), silverMat);
+      sword.position.set(0.2, -1.1, 0.55);
+      sword.rotation.x = Math.PI * 0.32;
+      armR.add(armRMesh, sword);
       this.limbs.push(armL, armR);
 
       const wheel = new THREE.Group();
@@ -207,20 +331,103 @@ export class Enemy implements CombatTarget {
       }
       this.adaptWheel = wheel;
 
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.6, this.stats.attackRange, 36),
-        new THREE.MeshBasicMaterial({
-          color: 0xdfb15b,
-          transparent: true,
-          opacity: 0.48,
-          side: THREE.DoubleSide,
-        }),
-      );
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.05;
-      ring.visible = false;
-      this.telegraphRing = ring;
-      this.group.add(torso, sash, head, armL, armR, wheel, ring);
+      this.telegraphRing = addBossRing(0xdfb15b);
+      this.group.add(torso, sash, head, finL, finR, armL, armR, wheel, this.telegraphRing);
+    } else if (kind === 'volcano_boss') {
+      // Volcanic Disaster Boss (Jogo): crater volcano head, glowing magma core, single huge crimson eye, ember cloak
+      const cloakMat = new THREE.MeshStandardMaterial({ color: 0x2a1814, roughness: 0.85 });
+      const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff5a1f });
+      const body = new THREE.Mesh(new THREE.ConeGeometry(1.2, 2.4, 8), cloakMat);
+      body.position.y = 1.25;
+      body.castShadow = true;
+      const craterHead = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.78, 1.05, 10), this.bodyMat);
+      craterHead.position.y = 2.85;
+      const lavaTop = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.18, 10), lavaMat);
+      lavaTop.position.y = 3.4;
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), new THREE.MeshBasicMaterial({ color: 0xfff3b0 }));
+      eye.position.set(0, 2.75, 0.65);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), new THREE.MeshBasicMaterial({ color: 0x111111 }));
+      pupil.position.set(0, 2.75, 0.84);
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.45, 0.36), this.bodyMat);
+      armL.position.set(-0.98, 1.9, 0);
+      const armR = armL.clone();
+      armR.position.x = 0.98;
+      this.limbs.push(armL, armR);
+      this.telegraphRing = addBossRing(0xff5a1f);
+      this.group.add(body, craterHead, lavaTop, eye, pupil, armL, armR, this.telegraphRing);
+    } else if (kind === 'soul_boss') {
+      // Soul Transfiguration Boss (Mahito): pale stitched torso, slate-blue hair, shifting distorted blade arms
+      const hairMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.6 });
+      const stitchMat = new THREE.MeshBasicMaterial({ color: 0x1e1b4b });
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.75, 0.72), new THREE.MeshStandardMaterial({ color: 0x1e2230, roughness: 0.75 }));
+      torso.position.y = 1.65;
+      torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.68, 0.66), this.bodyMat);
+      head.position.y = 2.88;
+      const stitch = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 0.68), stitchMat);
+      stitch.position.set(0, 2.84, 0);
+      const hair = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.15, 7), hairMat);
+      hair.position.set(-0.18, 3.1, -0.18);
+      hair.rotation.z = 0.35;
+      const bladeL = new THREE.Mesh(new THREE.ConeGeometry(0.24, 2.15, 5), silverMat);
+      bladeL.position.set(-0.92, 1.75, 0.35);
+      bladeL.rotation.x = Math.PI * 0.42;
+      const bladeR = bladeL.clone();
+      bladeR.position.x = 0.92;
+      this.limbs.push(bladeL, bladeR);
+      this.telegraphRing = addBossRing(0x818cf8);
+      this.group.add(torso, head, stitch, hair, bladeL, bladeR, this.telegraphRing);
+    } else if (kind === 'forest_boss') {
+      // Calamity Forest Boss (Hanami): ivory bark body, dark-wood eye antlers, wrapped shoulder flower bud
+      const barkMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.9 });
+      const flowerMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(1.75, 2.25, 1.2), this.bodyMat);
+      torso.position.y = 2.05;
+      torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.82), this.bodyMat);
+      head.position.y = 3.55;
+      const antlerL = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.45, 5), barkMat);
+      antlerL.position.set(-0.55, 4.15, 0.2);
+      antlerL.rotation.z = 0.55;
+      const antlerR = antlerL.clone();
+      antlerR.position.x = 0.55;
+      antlerR.rotation.z = -0.55;
+      const bud = new THREE.Mesh(new THREE.SphereGeometry(0.52, 10, 10), flowerMat);
+      bud.position.set(-1.12, 2.85, 0.15);
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.95, 0.52), barkMat);
+      armL.position.set(-1.18, 1.9, 0);
+      const armR = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.95, 0.52), this.bodyMat);
+      armR.position.set(1.18, 1.9, 0);
+      this.limbs.push(armL, armR);
+      this.telegraphRing = addBossRing(0x22c55e);
+      this.group.add(torso, head, antlerL, antlerR, bud, armL, armR, this.telegraphRing);
+    } else if (kind === 'finger_bearer') {
+      // Special-Grade Finger Bearer: pale muscular torso + glowing orange-crimson cursed core
+      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.56, 1.25, 6, 10), this.bodyMat);
+      torso.position.y = 1.45;
+      torso.castShadow = true;
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), accentMat);
+      core.position.set(0, 1.65, 0.48);
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.2, 0.3), this.bodyMat);
+      armL.position.set(-0.78, 1.5, 0);
+      const armR = armL.clone();
+      armR.position.x = 0.78;
+      this.limbs.push(armL, armR);
+      this.group.add(torso, core, armL, armR);
+    } else if (kind === 'speedster') {
+      // Heavenly Restriction Assassin (Toji-style): sleek dark silhouette + silver Inverted Spear blade
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.15, 0.4), this.bodyMat);
+      torso.position.y = 1.3;
+      torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.38, 0.38), new THREE.MeshStandardMaterial({ color: 0xdfb9a0, roughness: 0.65 }));
+      head.position.y = 2.05;
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.35, 0.24), silverMat);
+      blade.position.set(0.55, 1.25, 0.45);
+      blade.rotation.x = Math.PI * 0.38;
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.9, 0.22), this.bodyMat);
+      armL.position.set(-0.48, 1.35, 0);
+      this.limbs.push(armL, blade);
+      this.group.add(torso, head, blade, armL);
     } else if (kind === 'armored' || kind === 'armored_dummy') {
       const torso = new THREE.Mesh(
         new THREE.BoxGeometry(this.radius * 1.4, this.height * 0.62, this.radius * 1.1),
@@ -384,6 +591,17 @@ export class Enemy implements CombatTarget {
   public takeDamage(rawAmount: number, source: DamageSource): DamageResult {
     if (!this.isAlive) return { dealt: 0, killed: false, resisted: false };
 
+    // Heavenly Restriction Assassin (Toji-style): sidesteps 55% of basic ranged primary hits
+    if (this.kind === 'speedster' && source === 'dismantle' && !this.pinned && this.stunTimer <= 0) {
+      if (Math.random() < 0.55) {
+        const side = Math.random() > 0.5 ? 1 : -1;
+        this.position.x += Math.cos(this.group.rotation.y) * side * 2.2;
+        this.position.z -= Math.sin(this.group.rotation.y) * side * 2.2;
+        this.flashTimer = 0.08;
+        return { dealt: 0, killed: false, resisted: true };
+      }
+    }
+
     let dealt = Math.round(rawAmount * (this.vulnTimer > 0 ? this.vulnMult : 1));
     let resisted = false;
     let adapted = false;
@@ -395,7 +613,7 @@ export class Enemy implements CombatTarget {
         resisted = this.armor >= 0.4;
       }
 
-      if (this.isBoss) {
+      if (this.kind === 'boss') {
         const currentAdapt = this.adaptation.get(source) ?? 0;
         if (currentAdapt > 0) {
           dealt = Math.max(1, Math.round(dealt * (1 - currentAdapt)));
@@ -457,6 +675,7 @@ export class Enemy implements CombatTarget {
     arenaHalfSize: number,
     onAttackPlayer: (dmg: number) => void,
     isInfiniteArena = false,
+    onSpecialEvent?: (ev: EnemySpecialEvent) => void,
   ): void {
     // Ragdoll death tumble physics
     if (!this.isAlive) {
@@ -571,16 +790,89 @@ export class Enemy implements CombatTarget {
         this.attackTimer = Math.max(0, this.attackTimer - dt);
         if (dist > this.stats.attackRange * 0.85) {
           this.position.addScaledVector(toPlayer, this.stats.speed * dt);
-          if (this.kind === 'agile' && dist < 12) {
-            this.position.x += -toPlayer.z * this.strafeSign * 3.1 * dt;
-            this.position.z += toPlayer.x * this.strafeSign * 3.1 * dt;
+          if ((this.kind === 'agile' || this.kind === 'speedster') && dist < 14) {
+            this.position.x += -toPlayer.z * this.strafeSign * (this.kind === 'speedster' ? 4.8 : 3.1) * dt;
+            this.position.z += toPlayer.x * this.strafeSign * (this.kind === 'speedster' ? 4.8 : 3.1) * dt;
           }
         } else if (this.attackTimer <= 0) {
-          if (this.kind === 'armored' || this.kind === 'boss') {
-            this.telegraphTimer = this.kind === 'boss' ? 0.58 : 0.68;
+          if (this.kind === 'armored' || this.isBoss) {
+            this.telegraphTimer = this.isBoss ? 0.56 : 0.68;
           } else {
             onAttackPlayer(this.stats.attackDamage);
             this.attackTimer = this.stats.attackCooldown;
+          }
+        }
+
+        // Signature Special Abilities & Boss Domain Expansions
+        if (onSpecialEvent) {
+          this.specialCooldown = Math.max(0, this.specialCooldown - dt);
+          this.domainCooldown = Math.max(0, this.domainCooldown - dt);
+
+          if (this.kind === 'finger_bearer' && this.specialCooldown <= 0 && dist > 5.5 && dist < 24) {
+            this.specialCooldown = 2.9;
+            onSpecialEvent({
+              type: 'projectile',
+              ownerId: this.id,
+              origin: this.position.clone().add(new THREE.Vector3(0, 1.65, 0)),
+              direction: toPlayer.clone(),
+              damage: 14,
+              colorHex: 0xff5a1f,
+            });
+          } else if (this.kind === 'volcano_boss') {
+            if (this.domainCooldown <= 0 && this.hp <= this.maxHp * 0.82) {
+              this.domainCooldown = 26;
+              onSpecialEvent({
+                type: 'enemy_domain',
+                ownerId: this.id,
+                origin: this.position.clone(),
+                damage: 8,
+                colorHex: 0xff4500,
+                titleJp: '領域展開 ・ 蓋棺鉄囲山',
+                titleEn: 'ENEMY DOMAIN: COFFIN OF THE IRON MOUNTAIN',
+              });
+            } else if (this.specialCooldown <= 0 && dist < 24) {
+              this.specialCooldown = 3.8;
+              onSpecialEvent({
+                type: Math.random() < 0.55 ? 'hazard_pool' : 'projectile',
+                ownerId: this.id,
+                origin: playerPos.clone().setY(0),
+                direction: toPlayer.clone(),
+                damage: 16,
+                colorHex: 0xff5a1f,
+              });
+            }
+          } else if (this.kind === 'soul_boss') {
+            if (this.domainCooldown <= 0 && this.hp <= this.maxHp * 0.82) {
+              this.domainCooldown = 26;
+              onSpecialEvent({
+                type: 'enemy_domain',
+                ownerId: this.id,
+                origin: this.position.clone(),
+                damage: 8,
+                colorHex: 0x818cf8,
+                titleJp: '領域展開 ・ 自閉円頓裹',
+                titleEn: 'ENEMY DOMAIN: SELF-EMBODIMENT OF PERFECTION',
+              });
+            } else if (this.specialCooldown <= 0) {
+              this.specialCooldown = 6.5;
+              onSpecialEvent({
+                type: 'summon_adds',
+                ownerId: this.id,
+                origin: this.position.clone(),
+                damage: 0,
+                colorHex: 0x818cf8,
+              });
+            }
+          } else if (this.kind === 'forest_boss' && this.specialCooldown <= 0 && dist < 24) {
+            this.specialCooldown = 4.0;
+            onSpecialEvent({
+              type: Math.random() < 0.5 ? 'hazard_pool' : 'projectile',
+              ownerId: this.id,
+              origin: Math.random() < 0.5 ? playerPos.clone().setY(0) : this.position.clone().add(new THREE.Vector3(0, 2.4, 0)),
+              direction: toPlayer.clone(),
+              damage: 18,
+              colorHex: 0x22c55e,
+            });
           }
         }
       }

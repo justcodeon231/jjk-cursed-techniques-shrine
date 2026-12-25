@@ -106,6 +106,12 @@ export class VfxManager implements TechniqueVfxHooks {
   private readonly simpleDomainOuter: THREE.Mesh;
   private readonly simpleDomainInner: THREE.Mesh;
 
+  // Enemy Domain & Split-Sky Domain Clash Barrier Dome
+  private readonly enemyDomainGroup = new THREE.Group();
+  private readonly enemyDomeMesh: THREE.Mesh;
+  private readonly playerClashMesh: THREE.Mesh;
+
+  private readonly appEl: HTMLElement | null;
   private readonly worldLabelsEl: HTMLElement | null;
   private readonly impactFlashEl: HTMLElement | null;
   private readonly domainBannerEl: HTMLElement | null;
@@ -113,12 +119,14 @@ export class VfxManager implements TechniqueVfxHooks {
   private readonly chantBannerEl: HTMLElement | null;
 
   private impactFlashTimer = 0;
+  private mangaImpactTimer = 0;
   private nextSlashId = 1;
   private readonly baseFogColor = new THREE.Color(0x0a1319);
   private readonly domainFogColor = new THREE.Color(0x2d060d);
   private readonly projVec = new THREE.Vector3();
 
   constructor(private readonly scene: THREE.Scene) {
+    this.appEl = document.getElementById('app');
     this.worldLabelsEl = document.getElementById('world-labels');
     this.impactFlashEl = document.getElementById('impact-flash');
     this.domainBannerEl = document.getElementById('domain-banner');
@@ -127,6 +135,33 @@ export class VfxManager implements TechniqueVfxHooks {
 
     this.slashGeo = this.buildCrescentGeometry(2.3, 0.42, 16);
     this.slashCoreGeo = this.buildCrescentGeometry(2.15, 0.14, 16);
+
+    // Enemy Domain / Split-Sky Domain Clash Dome
+    this.enemyDomeMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(26, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({
+        color: 0xff4500,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.BackSide,
+        depthWrite: false,
+      }),
+    );
+    this.playerClashMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(25.6, 24, 14, 0, Math.PI, 0, Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({
+        color: 0xff2647,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.BackSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.playerClashMesh.visible = false;
+    this.enemyDomainGroup.add(this.enemyDomeMesh, this.playerClashMesh);
+    this.enemyDomainGroup.visible = false;
+    this.scene.add(this.enemyDomainGroup);
 
     // Swirling Explosive Cursed Dust Cloud for Sukuna's Malevolent Shrine
     const dustCount = 320;
@@ -927,6 +962,9 @@ export class VfxManager implements TechniqueVfxHooks {
     kind: 'crimson' | 'black_flash' | 'world' = 'crimson',
   ): void {
     this.impactFlashTimer = Math.max(this.impactFlashTimer, duration);
+    if (kind === 'black_flash' || kind === 'world') {
+      this.triggerMangaImpactFrame(0.095);
+    }
     if (this.impactFlashEl) {
       this.impactFlashEl.classList.remove('black-flash', 'world-flash');
       if (kind === 'black_flash') this.impactFlashEl.classList.add('black-flash');
@@ -1273,11 +1311,52 @@ export class VfxManager implements TechniqueVfxHooks {
     });
   }
 
+  public triggerMangaImpactFrame(durationSec = 0.095): void {
+    this.mangaImpactTimer = Math.max(this.mangaImpactTimer, durationSec);
+    this.appEl?.classList.add('manga-impact');
+  }
+
+  public updateEnemyDomainVisuals(
+    active: boolean,
+    center: THREE.Vector3,
+    radius: number,
+    enemyColorHex: number,
+    isClashing: boolean,
+    playerColorHex: number,
+    balance: number,
+  ): void {
+    if (!active) {
+      this.enemyDomainGroup.visible = false;
+      return;
+    }
+    this.enemyDomainGroup.visible = true;
+    this.enemyDomainGroup.position.set(center.x, 0, center.z);
+    const scale = radius / 26;
+    this.enemyDomainGroup.scale.set(scale, scale, scale);
+    const enemyMat = this.enemyDomeMesh.material as THREE.MeshBasicMaterial;
+    enemyMat.color.setHex(enemyColorHex);
+    enemyMat.opacity = isClashing ? 0.22 : 0.17;
+
+    this.playerClashMesh.visible = isClashing;
+    if (isClashing) {
+      const pMat = this.playerClashMesh.material as THREE.MeshBasicMaterial;
+      pMat.color.setHex(playerColorHex);
+      pMat.opacity = 0.16 + (balance / 100) * 0.2;
+      this.playerClashMesh.rotation.y += 0.02;
+    }
+  }
+
   public update(dt: number, camera: THREE.PerspectiveCamera, width: number, height: number): void {
     if (this.impactFlashTimer > 0) {
       this.impactFlashTimer -= dt;
       if (this.impactFlashTimer <= 0) {
         this.impactFlashEl?.classList.remove('active');
+      }
+    }
+    if (this.mangaImpactTimer > 0) {
+      this.mangaImpactTimer -= dt;
+      if (this.mangaImpactTimer <= 0) {
+        this.appEl?.classList.remove('manga-impact');
       }
     }
 
@@ -1473,6 +1552,9 @@ export class VfxManager implements TechniqueVfxHooks {
     this.shrineRing.visible = false;
     this.dustCloudGroup.visible = false;
     this.simpleDomainGroup.visible = false;
+    this.enemyDomainGroup.visible = false;
+    this.mangaImpactTimer = 0;
+    this.appEl?.classList.remove('manga-impact');
     this.domainVignetteEl?.classList.remove('active');
     this.domainBannerEl?.classList.remove('show');
     this.impactFlashEl?.classList.remove('active');

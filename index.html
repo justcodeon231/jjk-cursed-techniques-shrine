@@ -102,13 +102,25 @@
           </div>
         </section>
 
+        <!-- Top-Center: Domain Clash Tug-of-War Bar -->
+        <div id="clash-bar-wrap" class="hidden" role="status" aria-live="polite">
+          <div class="clash-title">領域の押し合い · DOMAIN CLASH</div>
+          <div class="clash-track">
+            <div id="clash-fill" class="clash-fill" style="width: 50%"></div>
+          </div>
+          <div id="clash-pct" class="clash-sub mono">50% — STRIKE TO SHATTER!</div>
+        </div>
+
         <!-- Top-Center: Sandbox Quick-Bar -->
         <div id="sandbox-bar" class="hidden" role="toolbar" aria-label="Sandbox Controls">
           <button id="btn-spawn-grunt" type="button" class="sandbox-btn">+ Grunt</button>
-          <button id="btn-spawn-armored" type="button" class="sandbox-btn">+ Armored</button>
-          <button id="btn-spawn-agile" type="button" class="sandbox-btn">+ Agile</button>
-          <button id="btn-spawn-boss" type="button" class="sandbox-btn boss-btn">+ Boss</button>
-          <button id="btn-reset-pillars" type="button" class="sandbox-btn">Reset Props</button>
+          <button id="btn-spawn-speedster" type="button" class="sandbox-btn">+ Assassin</button>
+          <button id="btn-spawn-finger" type="button" class="sandbox-btn">+ Finger</button>
+          <button id="btn-spawn-volcano" type="button" class="sandbox-btn boss-btn">+ Volcano</button>
+          <button id="btn-spawn-soul" type="button" class="sandbox-btn boss-btn">+ Soul</button>
+          <button id="btn-spawn-forest" type="button" class="sandbox-btn boss-btn">+ Forest</button>
+          <button id="btn-spawn-boss" type="button" class="sandbox-btn boss-btn">+ General</button>
+          <button id="btn-reset-pillars" type="button" class="sandbox-btn">Reset</button>
           <button id="btn-max-domain" type="button" class="sandbox-btn accent">Max Power</button>
           <button id="btn-clear-curses" type="button" class="sandbox-btn">Clear</button>
         </div>
@@ -335,16 +347,28 @@
               <button id="btn-toggle-sound" type="button" class="setting-pill active" aria-pressed="true">ON</button>
             </div>
             <div class="settings-row">
+              <span>Battle Music</span>
+              <button id="btn-toggle-music" type="button" class="setting-pill active" aria-pressed="true">ON</button>
+            </div>
+            <div class="settings-row">
+              <span>Haptics (Android)</span>
+              <button id="btn-toggle-haptics" type="button" class="setting-pill active" aria-pressed="true">ON</button>
+            </div>
+            <div class="settings-row">
               <span>Soft Aim-Assist</span>
               <button id="btn-aim-assist" type="button" class="setting-pill active">SUBTLE</button>
             </div>
           </div>
 
           <div class="settings-section">
-            <div class="settings-section-title">CITY DAY–NIGHT SKY</div>
+            <div class="settings-section-title">CITY SKY &amp; WEATHER</div>
             <div class="settings-row">
               <span>Solar Cycle</span>
               <button id="btn-solar-speed" type="button" class="setting-pill active">NORMAL</button>
+            </div>
+            <div class="settings-row">
+              <span>Weather</span>
+              <button id="btn-weather" type="button" class="setting-pill">CLEAR</button>
             </div>
             <div class="time-preset-grid">
               <button type="button" class="time-preset-btn" data-time="dawn">Dawn</button>

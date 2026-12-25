@@ -70,6 +70,11 @@ export class Player {
   private readonly hairMat: THREE.MeshStandardMaterial;
   private readonly blindfoldMesh: THREE.Mesh;
   private readonly hoodMesh: THREE.Mesh;
+  private readonly gojoExtras = new THREE.Group();
+  private readonly getoExtras = new THREE.Group();
+  private readonly megumiExtras = new THREE.Group();
+  private readonly yujiExtras = new THREE.Group();
+  private readonly sukunaExtras = new THREE.Group();
   private readonly infinitySphere: THREE.Mesh;
   private readonly flightHalo: THREE.Mesh;
   private readonly afterimages: Afterimage[] = [];
@@ -84,6 +89,18 @@ export class Player {
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xdfbaa4, roughness: 0.65 });
     this.hairMat = new THREE.MeshStandardMaterial({ color: 0xd98f88, roughness: 0.75 });
     const inkMat = new THREE.MeshBasicMaterial({ color: 0x121015 });
+    const silverMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.88,
+      roughness: 0.2,
+      emissive: 0x475569,
+      emissiveIntensity: 0.28,
+    });
+    const goldKesaMat = new THREE.MeshStandardMaterial({
+      color: 0xd9a84e,
+      metalness: 0.45,
+      roughness: 0.42,
+    });
 
     this.leftLeg = new THREE.Group();
     this.leftLeg.position.set(-0.2, 0.86, 0);
@@ -120,12 +137,38 @@ export class Player {
     const mark = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.42), inkMat);
     mark.position.set(0, 1.18, 0);
 
-    // Gojo blindfold
+    // Gojo blindfold + spiky silver-white hair + silver Jujutsu buttons & Limitless silver-cyan motes
     this.blindfoldMesh = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.44), inkMat);
     this.blindfoldMesh.position.set(0, 1.1, -0.01);
     this.blindfoldMesh.visible = false;
 
-    // Modulo Yuji signature white parka hood
+    const silverHairMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      metalness: 0.35,
+      roughness: 0.3,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.18,
+    });
+    for (const [sx, rz] of [
+      [-0.14, 0.38],
+      [0, 0],
+      [0.14, -0.38],
+    ]) {
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.38, 5), silverHairMat);
+      spike.position.set(sx, 1.44, 0.02);
+      spike.rotation.z = rz;
+      this.gojoExtras.add(spike);
+    }
+    const gojoClasp = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.48), silverMat);
+    gojoClasp.position.set(0, 0.72, 0.02);
+    const gojoOrbL = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), silverMat);
+    gojoOrbL.position.set(-0.56, 1.08, 0.12);
+    const gojoOrbR = gojoOrbL.clone();
+    gojoOrbR.position.x = 0.56;
+    this.gojoExtras.add(gojoClasp, gojoOrbL, gojoOrbR);
+    this.gojoExtras.visible = false;
+
+    // Modulo Yuji signature white parka hood + crimson scarf + silver knuckle accents
     this.hoodMesh = new THREE.Mesh(
       new THREE.BoxGeometry(0.62, 0.52, 0.56),
       new THREE.MeshStandardMaterial({ color: 0xf0eee8, roughness: 0.72 }),
@@ -133,7 +176,69 @@ export class Player {
     this.hoodMesh.position.set(0, 1.12, 0.08);
     this.hoodMesh.visible = false;
 
-    this.torso.add(head, hair, mark, this.blindfoldMesh, this.hoodMesh);
+    const yujiScarf = new THREE.Mesh(
+      new THREE.TorusGeometry(0.28, 0.075, 8, 16),
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.6 }),
+    );
+    yujiScarf.rotation.x = Math.PI / 2;
+    yujiScarf.position.set(0, 0.86, 0.02);
+    const yujiSilverTrim = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.06, 0.46), silverMat);
+    yujiSilverTrim.position.set(0, 0.22, 0.03);
+    this.yujiExtras.add(yujiScarf, yujiSilverTrim);
+    this.yujiExtras.visible = false;
+
+    // Megumi spiky navy hair + silver clasps
+    const megumiHairMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 4), megumiHairMat);
+      sp.position.set(Math.cos(a) * 0.2, 1.34, Math.sin(a) * 0.18);
+      sp.rotation.z = -Math.cos(a) * 0.65;
+      this.megumiExtras.add(sp);
+    }
+    const megumiClasp1 = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 8), silverMat);
+    megumiClasp1.rotation.x = Math.PI / 2;
+    megumiClasp1.position.set(-0.14, 0.66, -0.22);
+    const megumiClasp2 = megumiClasp1.clone();
+    megumiClasp2.position.x = 0.14;
+    this.megumiExtras.add(megumiClasp1, megumiClasp2);
+    this.megumiExtras.visible = false;
+
+    // Geto hair bun + gold Buddhist kesa sash + silver shoulder rings + orbiting spirit wisps
+    const getoBun = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), inkMat);
+    getoBun.position.set(0, 1.28, 0.26);
+    const kesa = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.16, 0.48), goldKesaMat);
+    kesa.position.set(0, 0.56, 0.02);
+    kesa.rotation.z = 0.52;
+    const getoRingL = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.03, 6, 14), silverMat);
+    getoRingL.position.set(-0.46, 0.82, 0);
+    const getoRingR = getoRingL.clone();
+    getoRingR.position.x = 0.46;
+    this.getoExtras.add(getoBun, kesa, getoRingL, getoRingR);
+    this.getoExtras.visible = false;
+
+    // Sukuna crimson-silver kimono lapels & shoulder plates
+    const sukunaLapelL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.62, 0.46), silverMat);
+    sukunaLapelL.position.set(-0.28, 0.52, 0.02);
+    sukunaLapelL.rotation.z = 0.22;
+    const sukunaLapelR = sukunaLapelL.clone();
+    sukunaLapelR.position.x = 0.28;
+    sukunaLapelR.rotation.z = -0.22;
+    this.sukunaExtras.add(sukunaLapelL, sukunaLapelR);
+    this.sukunaExtras.visible = true;
+
+    this.torso.add(
+      head,
+      hair,
+      mark,
+      this.blindfoldMesh,
+      this.hoodMesh,
+      this.gojoExtras,
+      this.yujiExtras,
+      this.megumiExtras,
+      this.getoExtras,
+      this.sukunaExtras,
+    );
 
     const makeArm = (side: -1 | 1) => {
       const arm = new THREE.Group();
@@ -143,7 +248,7 @@ export class Player {
       sleeve.castShadow = true;
       const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.36, 0.18), skinMat);
       forearm.position.y = -0.52;
-      const band = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.07, 0.19), inkMat);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.075, 0.2), silverMat);
       band.position.y = -0.45;
       arm.add(sleeve, forearm, band);
       return arm;
@@ -201,6 +306,11 @@ export class Player {
     this.hairMat.color.setHex(p.hair);
     this.blindfoldMesh.visible = Boolean(p.blindfold);
     this.hoodMesh.visible = Boolean(p.hood);
+    this.gojoExtras.visible = id === 'gojo';
+    this.yujiExtras.visible = id === 'yuji';
+    this.megumiExtras.visible = id === 'megumi';
+    this.getoExtras.visible = id === 'geto';
+    this.sukunaExtras.visible = id === 'sukuna';
   }
 
   public canFly(): boolean {

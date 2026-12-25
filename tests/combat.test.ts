@@ -1,8 +1,17 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
+import { HapticsEngine } from '../src/audio/Haptics';
+import { CivilianManager } from '../src/entities/CivilianManager';
 import { Enemy } from '../src/entities/Enemy';
+import { EnemyManager } from '../src/entities/EnemyManager';
 import { Player } from '../src/entities/Player';
-import { BindingVowSystem, createDefaultVowModifiers } from '../src/systems/BindingVows';
+import {
+  BindingVowSystem,
+  MAX_VOW_INTERVAL_SEC,
+  MIN_VOW_INTERVAL_SEC,
+  createDefaultVowModifiers,
+} from '../src/systems/BindingVows';
+import { DomainClashSystem } from '../src/systems/DomainClashSystem';
 import {
   TechniqueRegistry,
   type CombatTarget,
@@ -454,3 +463,104 @@ describe('Phase 4: Manual Release, Rubble Collapse, Solar Cycle, Thermobaric Shr
     expect(intruder.hp).toBe(120); // Gojo auto-counter deals 80 dmg
   });
 });
+
+describe('Phase 5: Domain Clashes, 4 Special-Grade Bosses, 52m City & Weaponized Rubble, Tailored Vows, Civilians', () => {
+  it('runs Domain Clash tug-of-war: Simple Domain blocks enemy sure-hit ticks and player hits shatter enemy domain', () => {
+    const clash = new DomainClashSystem();
+    const center = new THREE.Vector3(0, 0, 0);
+    expect(clash.startEnemyDomain('volc_1', center, 26, '蓋棺鉄囲山', 'COFFIN OF THE IRON MOUNTAIN', 0xff5a1f)).toBe(true);
+    expect(clash.phase).toBe('enemy_domain');
+
+    // Simple Domain protects from sure-hit ticks
+    const protectedEv = clash.update(0.9, new THREE.Vector3(2, 0, 2), true);
+    expect(protectedEv).toBeNull();
+
+    // Without Simple Domain, sure-hit ticks
+    const tickEv = clash.update(0.9, new THREE.Vector3(2, 0, 2), false);
+    expect(tickEv?.type).toBe('enemy_tick');
+
+    // Trigger tug-of-war Domain Clash and overwhelm to 100%
+    expect(clash.triggerClash(0x38bdf8)).toBe(true);
+    expect(clash.isClashing()).toBe(true);
+    clash.pushPlayerAdvantage(55);
+    const winEv = clash.update(0.05, new THREE.Vector3(2, 0, 2), false);
+    expect(winEv?.type).toBe('player_won');
+    expect(clash.phase).toBe('player_won');
+  });
+
+  it('rotates all 4 Special-Grade Bosses across Waves 3, 6, 9, 12 and spawns iconic enemy rigs', () => {
+    expect(EnemyManager.getBossKindForWave(3)).toBe('volcano_boss');
+    expect(EnemyManager.getBossKindForWave(6)).toBe('soul_boss');
+    expect(EnemyManager.getBossKindForWave(9)).toBe('forest_boss');
+    expect(EnemyManager.getBossKindForWave(12)).toBe('boss');
+
+    const volc = new Enemy('v1', 'volcano_boss', new THREE.Vector3(0, 0, -10), null);
+    const soul = new Enemy('s1', 'soul_boss', new THREE.Vector3(5, 0, -10), null);
+    const forest = new Enemy('f1', 'forest_boss', new THREE.Vector3(-5, 0, -10), null);
+    const assassin = new Enemy('a1', 'speedster', new THREE.Vector3(2, 0, -8), null);
+    const finger = new Enemy('fb1', 'finger_bearer', new THREE.Vector3(-2, 0, -8), null);
+
+    expect(volc.isBoss).toBe(true);
+    expect(soul.isBoss).toBe(true);
+    expect(forest.isBoss).toBe(true);
+    expect(assassin.name).toContain('Assassin');
+    expect(finger.name).toContain('Finger');
+  });
+
+  it('uses spacious 52m city blocks, diagonal slash shear, crash callbacks, and weaponized rubble blasts', () => {
+    expect(CITY_CHUNK_SIZE).toBe(52);
+    const city = new InfiniteCityscape(true);
+    let crashed = 0;
+    city.onBuildingCrash = () => {
+      crashed++;
+    };
+    const bldg = city.getActiveProps()[0] as CityBuildingProp;
+    const res = bldg.takeDamage(999, 'dismantle');
+    expect(res.killed).toBe(true);
+    expect(bldg.collapseMode).toBe('slice_split');
+    for (let i = 0; i < 20; i++) city.update(0.05, new THREE.Vector3(0, 0, 0));
+    expect(crashed).toBeGreaterThanOrEqual(1);
+    expect(city.looseRubble.length).toBeGreaterThan(0);
+
+    // Blast loose rubble outward
+    const launched = city.applyRubbleBlast(bldg.position, 15, 24);
+    expect(launched).toBeGreaterThan(0);
+    city.dispose();
+  });
+
+  it('tailors Binding Vows to the active sorcerer and enforces the rare 5–10 minute random timer', () => {
+    const vows = new BindingVowSystem();
+    expect(vows.timeUntilNextVowSec).toBeGreaterThanOrEqual(MIN_VOW_INTERVAL_SEC);
+    expect(vows.timeUntilNextVowSec).toBeLessThanOrEqual(MAX_VOW_INTERVAL_SEC);
+    expect(vows.isVowReadyToManifest()).toBe(false);
+
+    vows.tickSurvivalTimer(MAX_VOW_INTERVAL_SEC + 1);
+    expect(vows.isVowReadyToManifest()).toBe(true);
+
+    const gojoChoices = vows.rollChoices(3, 'gojo');
+    expect(gojoChoices).toHaveLength(3);
+    expect(gojoChoices.some((v) => v.sorcerer === 'gojo')).toBe(true);
+
+    const sukunaChoices = vows.rollChoices(3, 'sukuna');
+    expect(sukunaChoices.some((v) => v.sorcerer === 'sukuna')).toBe(true);
+  });
+
+  it('spawns reactive Endless City civilians that panic near curses and supports Haptics toggle', () => {
+    const scene = new THREE.Scene();
+    const civs = new CivilianManager(scene, true);
+    civs.reset(new THREE.Vector3(0, 0, 0), true);
+    expect(civs.civilians.length).toBe(10);
+
+    const firstPos = civs.civilians[0].position.clone();
+    civs.triggerPanicNear(firstPos, 6);
+    expect(civs.civilians[0].panicking).toBe(true);
+    expect(civs.checkHeroicRescue(firstPos)).toBe(true);
+    expect(civs.rescueCount).toBe(1);
+
+    const haptics = new HapticsEngine();
+    expect(haptics.isEnabled()).toBe(true);
+    expect(haptics.toggle()).toBe(false);
+    expect(haptics.toggle()).toBe(true);
+  });
+});
+

@@ -15,8 +15,100 @@ export class SoundEngine {
   private domainDroneOsc: OscillatorNode | null = null;
   private domainDroneGain: GainNode | null = null;
 
+  // Adaptive Procedural Battle Music
+  private musicEnabled = true;
+  private musicIntensity: 'normal' | 'boss' | 'clash' = 'normal';
+  private musicStep = 0;
+  private musicTimer = 0;
+  private musicDuckTimer = 0;
+
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public isMusicEnabled(): boolean {
+    return this.musicEnabled;
+  }
+
+  public setMusicEnabled(enabled: boolean): void {
+    this.musicEnabled = enabled;
+  }
+
+  public toggleMusic(): boolean {
+    this.musicEnabled = !this.musicEnabled;
+    return this.musicEnabled;
+  }
+
+  public setMusicIntensity(intensity: 'normal' | 'boss' | 'clash'): void {
+    this.musicIntensity = intensity;
+  }
+
+  public duckMusicForThermobaric(durationSec = 0.35): void {
+    this.musicDuckTimer = Math.max(this.musicDuckTimer, durationSec);
+  }
+
+  public updateMusic(dt: number, isPlaying: boolean): void {
+    if (this.musicDuckTimer > 0) {
+      this.musicDuckTimer = Math.max(0, this.musicDuckTimer - dt);
+      return;
+    }
+    if (!isPlaying || !this.musicEnabled || this.muted) return;
+    const ctx = this.canPlay();
+    if (!ctx) return;
+
+    const stepInterval = this.musicIntensity === 'clash' ? 0.19 : this.musicIntensity === 'boss' ? 0.22 : 0.25;
+    this.musicTimer += dt;
+    if (this.musicTimer < stepInterval) return;
+    this.musicTimer -= stepInterval;
+
+    const now = ctx.currentTime;
+    const step = this.musicStep++ % 16;
+
+    // Dark D-minor pentatonic sub-bass & koto ostinato
+    const bassNotes = [73.42, 73.42, 87.31, 73.42, 65.41, 73.42, 110.0, 98.0];
+    if (step % 2 === 0) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(bassNotes[(step / 2) % bassNotes.length], now);
+      const vol = this.musicIntensity === 'clash' ? 0.065 : this.musicIntensity === 'boss' ? 0.055 : 0.04;
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.22);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.24);
+    }
+
+    // Taiko kick pulse on beats 0, 4, 8, 12 (and faster during boss/clash)
+    if (step % 4 === 0 || (this.musicIntensity !== 'normal' && step % 4 === 2)) {
+      const kick = ctx.createOscillator();
+      const kGain = ctx.createGain();
+      kick.type = 'sine';
+      kick.frequency.setValueAtTime(115, now);
+      kick.frequency.exponentialRampToValueAtTime(36, now + 0.12);
+      kGain.gain.setValueAtTime(this.musicIntensity === 'clash' ? 0.12 : 0.08, now);
+      kGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+      kick.connect(kGain).connect(ctx.destination);
+      kick.start(now);
+      kick.stop(now + 0.15);
+    }
+
+    // Koto/synth tension pluck on Boss & Clash intensity
+    if (this.musicIntensity !== 'normal' && step % 2 === 1) {
+      const kotoScale = [293.66, 349.23, 440.0, 523.25, 587.33, 440.0, 329.63, 293.66];
+      const pluck = ctx.createOscillator();
+      const pGain = ctx.createGain();
+      pluck.type = 'sawtooth';
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1600, now);
+      pluck.frequency.setValueAtTime(kotoScale[step % kotoScale.length], now);
+      pGain.gain.setValueAtTime(0.025, now);
+      pGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+      pluck.connect(lp).connect(pGain).connect(ctx.destination);
+      pluck.start(now);
+      pluck.stop(now + 0.16);
+    }
   }
 
   public setMuted(muted: boolean): void {
@@ -517,6 +609,7 @@ export class SoundEngine {
   }
 
   public playThermobaricDetonation(): void {
+    this.duckMusicForThermobaric(0.35);
     const ctx = this.canPlay();
     if (!ctx) return;
     const now = ctx.currentTime;

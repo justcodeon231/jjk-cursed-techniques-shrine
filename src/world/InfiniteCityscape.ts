@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { CombatTarget, DamageResult, DamageSource } from '../techniques/CursedTechnique';
 
-export const CITY_CHUNK_SIZE = 36;
+export const CITY_CHUNK_SIZE = 52;
 export type DistrictKind = 'plaza' | 'downtown' | 'avenue' | 'overpass';
 
 /** Deterministic integer hash for (cx, cz) -> 0..1 */
@@ -27,6 +27,14 @@ interface FallingDebris {
   life: number;
 }
 
+export interface LooseRubbleChunk {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  armed: boolean;
+  life: number;
+}
+
 export class CityBuildingProp implements CombatTarget {
   public readonly id: string;
   public readonly name: string;
@@ -39,9 +47,11 @@ export class CityBuildingProp implements CombatTarget {
   public isAlive: boolean;
   public readonly isPillar = true;
   public isCollapsing = false;
+  public collapseMode: 'crumble' | 'slice_split' = 'crumble';
 
   public readonly group = new THREE.Group();
   private readonly intactMesh: THREE.Mesh;
+  private readonly upperSplitMesh: THREE.Mesh;
   private readonly rubbleGroup = new THREE.Group();
   private readonly debrisGroup = new THREE.Group();
   private readonly fallingDebris: FallingDebris[] = [];
@@ -50,9 +60,10 @@ export class CityBuildingProp implements CombatTarget {
   private flashTimer = 0;
   private shakeTimer = 0;
   private collapseTimer = 0;
-  private readonly collapseDuration = 0.78;
+  private readonly collapseDuration = 0.82;
   private collapseDirX = 0.6;
   private collapseDirZ = 0.4;
+  private crashTriggered = false;
 
   constructor(
     id: string,
@@ -66,7 +77,8 @@ export class CityBuildingProp implements CombatTarget {
     armor: number,
     destroyedAlready: boolean,
     matTemplate: THREE.MeshStandardMaterial,
-    private readonly onDestroyed: (id: string) => void,
+    private readonly onDestroyed: (id: string, pos: THREE.Vector3, radius: number, isSlashSplit: boolean) => void,
+    private readonly onCrashImpact?: (impactPos: THREE.Vector3, radius: number) => void,
   ) {
     this.id = id;
     this.name = name;
@@ -86,10 +98,16 @@ export class CityBuildingProp implements CombatTarget {
     this.intactMesh.receiveShadow = true;
     this.intactMesh.visible = !destroyedAlready;
 
+    // Upper half mesh revealed during diagonal slash-split collapse
+    this.upperSplitMesh = new THREE.Mesh(new THREE.BoxGeometry(width, height * 0.54, depth), this.mat);
+    this.upperSplitMesh.position.y = height * 0.72;
+    this.upperSplitMesh.castShadow = true;
+    this.upperSplitMesh.visible = false;
+
     this.buildRubblePile(width, depth);
     this.rubbleGroup.visible = destroyedAlready;
 
-    this.group.add(this.intactMesh, this.rubbleGroup, this.debrisGroup);
+    this.group.add(this.intactMesh, this.upperSplitMesh, this.rubbleGroup, this.debrisGroup);
   }
 
   private buildRubblePile(width: number, depth: number): void {
@@ -207,12 +225,25 @@ export class CityBuildingProp implements CombatTarget {
       this.isAlive = false;
       this.isCollapsing = true;
       this.collapseTimer = 0;
-      this.collapseDirX = (Math.random() > 0.5 ? 1 : -1) * (0.45 + Math.random() * 0.4);
-      this.collapseDirZ = (Math.random() > 0.5 ? 1 : -1) * (0.45 + Math.random() * 0.4);
+      this.crashTriggered = false;
+      const isSlashSplit = source === 'dismantle' || source === 'cleave' || source === 'world_slash';
+      this.collapseMode = isSlashSplit ? 'slice_split' : 'crumble';
+      this.collapseDirX = (Math.random() > 0.5 ? 1 : -1) * (0.55 + Math.random() * 0.35);
+      this.collapseDirZ = (Math.random() > 0.5 ? 1 : -1) * (0.45 + Math.random() * 0.35);
+
+      if (isSlashSplit) {
+        // Shear cleanly into lower half + diagonally sliding upper skyscraper half
+        this.intactMesh.scale.set(1, 0.46, 1);
+        this.intactMesh.position.y = this.height * 0.23;
+        this.upperSplitMesh.visible = true;
+        this.upperSplitMesh.position.set(0, this.height * 0.72, 0);
+        this.upperSplitMesh.rotation.set(0, 0, 0);
+      }
+
       this.rubbleGroup.visible = true;
       this.rubbleGroup.scale.set(0.25, 0.15, 0.25);
       this.spawnCollapseDebris();
-      this.onDestroyed(this.id);
+      this.onDestroyed(this.id, this.position, this.radius, isSlashSplit);
       return { dealt: mitigated, killed: true, resisted };
     }
     return { dealt: mitigated, killed: false, resisted };
@@ -232,21 +263,47 @@ export class CityBuildingProp implements CombatTarget {
       this.collapseTimer += dt;
       const t = Math.min(1, this.collapseTimer / this.collapseDuration);
       const ease = t * t;
-      // Building violently shudders, leans over, and crumbles downward into the rubble pile
-      this.intactMesh.scale.set(1 + ease * 0.08, Math.max(0.04, 1 - ease * 0.96), 1 + ease * 0.08);
-      this.intactMesh.position.y = Math.max(0.2, this.height * 0.5 * (1 - ease));
-      this.intactMesh.rotation.z = this.collapseDirX * ease * 0.55;
-      this.intactMesh.rotation.x = this.collapseDirZ * ease * 0.55;
+
+      if (this.collapseMode === 'slice_split') {
+        // Upper half visibly shears off diagonally along a 35° cut plane and crashes onto the street!
+        const slide = ease * Math.min(11, this.height * 0.65);
+        this.upperSplitMesh.position.set(
+          this.collapseDirX * slide,
+          Math.max(0.4, this.height * 0.72 * (1 - ease * 0.96)),
+          this.collapseDirZ * slide,
+        );
+        this.upperSplitMesh.rotation.z = -this.collapseDirX * ease * 1.15;
+        this.upperSplitMesh.rotation.x = this.collapseDirZ * ease * 0.95;
+        this.intactMesh.scale.y = Math.max(0.04, 0.46 * (1 - ease * 0.92));
+        this.intactMesh.position.y = Math.max(0.18, this.height * 0.23 * (1 - ease));
+
+        if (!this.crashTriggered && t >= 0.72) {
+          this.crashTriggered = true;
+          const crashPos = new THREE.Vector3(
+            this.position.x + this.collapseDirX * slide,
+            0,
+            this.position.z + this.collapseDirZ * slide,
+          );
+          this.onCrashImpact?.(crashPos, this.radius + 3.2);
+        }
+      } else {
+        // Standard violent downward crumble
+        this.intactMesh.scale.set(1 + ease * 0.08, Math.max(0.04, 1 - ease * 0.96), 1 + ease * 0.08);
+        this.intactMesh.position.y = Math.max(0.2, this.height * 0.5 * (1 - ease));
+        this.intactMesh.rotation.z = this.collapseDirX * ease * 0.55;
+        this.intactMesh.rotation.x = this.collapseDirZ * ease * 0.55;
+      }
+
       this.group.position.x = this.position.x + (Math.random() - 0.5) * 0.35 * (1 - t);
       this.group.position.z = this.position.z + (Math.random() - 0.5) * 0.35 * (1 - t);
 
-      // Floor rubble mound emerges as the tower collapses
       const rScale = 0.25 + 0.75 * Math.min(1, t * 1.35);
       this.rubbleGroup.scale.set(rScale, rScale, rScale);
 
       if (t >= 1) {
         this.isCollapsing = false;
         this.intactMesh.visible = false;
+        this.upperSplitMesh.visible = false;
         this.rubbleGroup.scale.set(1, 1, 1);
         this.group.position.x = this.position.x;
         this.group.position.z = this.position.z;
@@ -286,6 +343,7 @@ export class CityBuildingProp implements CombatTarget {
 
   public dispose(): void {
     this.intactMesh.geometry.dispose();
+    this.upperSplitMesh.geometry.dispose();
     this.mat.dispose();
     this.rubbleGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh) obj.geometry.dispose();
@@ -317,6 +375,16 @@ export class InfiniteCityscape {
 
   private readonly chunks = new Map<string, CityChunk>();
   private readonly destroyedPropIds = new Set<string>();
+  public readonly looseRubble: LooseRubbleChunk[] = [];
+  private readonly looseRubbleGroup = new THREE.Group();
+  private readonly looseRubbleGeo = new THREE.BoxGeometry(0.95, 0.72, 0.88);
+  private readonly looseRubbleMat = new THREE.MeshStandardMaterial({
+    color: 0x626878,
+    roughness: 0.9,
+    metalness: 0.1,
+  });
+  public onBuildingCrash?: (impactPos: THREE.Vector3, radius: number) => void;
+
   private readonly roadMat: THREE.MeshStandardMaterial;
   private readonly towerMat: THREE.MeshStandardMaterial;
   private readonly concreteMat: THREE.MeshStandardMaterial;
@@ -350,7 +418,117 @@ export class InfiniteCityscape {
     this.poleMat = new THREE.MeshStandardMaterial({ color: 0x222530, metalness: 0.6, roughness: 0.4 });
     this.lampMat = new THREE.MeshBasicMaterial({ color: 0xffdca8 });
 
+    this.root.add(this.looseRubbleGroup);
     this.ensureChunksAround(0, 0);
+  }
+
+  public setWetRoad(wet: boolean): void {
+    this.roadMat.roughness = wet ? 0.22 : 0.52;
+    this.roadMat.metalness = wet ? 0.42 : 0.2;
+  }
+
+  private spawnLooseRubbleChunks(origin: THREE.Vector3, radius: number): void {
+    const count = 5;
+    for (let i = 0; i < count; i++) {
+      if (this.looseRubble.length >= 32) {
+        const oldest = this.looseRubble.shift();
+        if (oldest) this.looseRubbleGroup.remove(oldest.mesh);
+      }
+      const mesh = new THREE.Mesh(this.looseRubbleGeo, this.looseRubbleMat);
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+      const r = Math.max(0.8, radius * 0.7) + Math.random() * 1.4;
+      mesh.position.set(origin.x + Math.cos(a) * r, 0.42, origin.z + Math.sin(a) * r);
+      mesh.rotation.set(Math.random() * 2, Math.random() * 2, Math.random() * 2);
+      mesh.castShadow = true;
+      this.looseRubbleGroup.add(mesh);
+      this.looseRubble.push({
+        mesh,
+        vel: new THREE.Vector3(Math.cos(a) * 2.5, 2.2, Math.sin(a) * 2.5),
+        rotVel: new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4),
+        armed: false,
+        life: 35,
+      });
+    }
+  }
+
+  /** Gojo Lapse Blue pulls loose concrete chunks into a swirling debris storm. */
+  public applyRubblePull(center: THREE.Vector3, radius: number, strength: number, dt: number): void {
+    for (const r of this.looseRubble) {
+      const toCenter = center.clone().sub(r.mesh.position);
+      const dist = toCenter.length();
+      if (dist > radius || dist < 0.2) continue;
+      toCenter.divideScalar(dist);
+      // Swirling tangential + inward suction
+      r.vel.x += (toCenter.x * strength - toCenter.z * strength * 0.55) * dt;
+      r.vel.z += (toCenter.z * strength + toCenter.x * strength * 0.55) * dt;
+      r.vel.y = Math.min(8, r.vel.y + 12 * dt);
+      r.armed = true;
+    }
+  }
+
+  /** Red / Fire Arrow / Max Elephant / Hollow Purple blasts loose rubble outward into enemies! */
+  public applyRubbleBlast(center: THREE.Vector3, radius: number, force: number): number {
+    let launched = 0;
+    for (const r of this.looseRubble) {
+      const away = r.mesh.position.clone().sub(center);
+      const dist = away.length();
+      if (dist > radius) continue;
+      if (dist < 0.05) away.set(1, 0.3, 0);
+      else away.normalize();
+      const scale = 1 - Math.min(0.5, (dist / radius) * 0.5);
+      r.vel.set(away.x * force * scale, 4.5 + Math.random() * 4.5, away.z * force * scale);
+      r.rotVel.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+      r.armed = true;
+      launched++;
+    }
+    return launched;
+  }
+
+  public updateLooseRubble(
+    dt: number,
+    targets: CombatTarget[],
+    onHitEnemy: (target: CombatTarget, hitPos: THREE.Vector3, dir: THREE.Vector3) => void,
+  ): void {
+    for (let i = this.looseRubble.length - 1; i >= 0; i--) {
+      const r = this.looseRubble[i];
+      r.life -= dt;
+      r.vel.y -= 20 * dt;
+      r.mesh.position.addScaledVector(r.vel, dt);
+      r.mesh.rotation.x += r.rotVel.x * dt;
+      r.mesh.rotation.y += r.rotVel.y * dt;
+      r.mesh.rotation.z += r.rotVel.z * dt;
+
+      if (r.mesh.position.y < 0.36) {
+        r.mesh.position.y = 0.36;
+        r.vel.y = Math.abs(r.vel.y) * 0.25;
+        r.vel.x *= 0.78;
+        r.vel.z *= 0.78;
+        r.rotVel.multiplyScalar(0.75);
+        if (Math.hypot(r.vel.x, r.vel.z) < 4) r.armed = false;
+      }
+
+      const speed = r.vel.length();
+      if (r.armed && speed > 7.5) {
+        for (const t of targets) {
+          if (!t.isAlive || t.isPillar) continue;
+          const dx = t.position.x - r.mesh.position.x;
+          const dz = t.position.z - r.mesh.position.z;
+          const hitR = t.radius + 0.85;
+          if (dx * dx + dz * dz <= hitR * hitR && r.mesh.position.y <= t.height + 0.8) {
+            const dir = r.vel.clone().setY(0).normalize();
+            onHitEnemy(t, r.mesh.position.clone(), dir);
+            r.armed = false;
+            r.vel.multiplyScalar(-0.3);
+            break;
+          }
+        }
+      }
+
+      if (r.life <= 0) {
+        this.looseRubbleGroup.remove(r.mesh);
+        this.looseRubble.splice(i, 1);
+      }
+    }
   }
 
   /** Smoothly adjusts tower window glow, streetlamps, and neon brightness for Day–Night solar cycle (nightFactor: 0 = noon, 1 = midnight). */
@@ -528,63 +706,66 @@ export class InfiniteCityscape {
         armor,
         this.destroyedPropIds.has(id),
         useTowerMat ? this.towerMat : this.concreteMat,
-        (destroyedId) => this.destroyedPropIds.add(destroyedId),
+        (destroyedId, pos, radius) => {
+          this.destroyedPropIds.add(destroyedId);
+          this.spawnLooseRubbleChunks(pos, radius);
+        },
+        (crashPos, radius) => this.onBuildingCrash?.(crashPos, radius),
       );
       props.push(prop);
       group.add(prop.group);
     };
 
     if (district === 'plaza') {
-      // Open combat square with 4 corner concrete monoliths & neon sign
+      // Grand spacious combat plaza with wide sightlines & 4 perimeter monoliths
       const offsets = [
-        [-12, -12],
-        [12, -12],
-        [-12, 12],
-        [12, 12],
+        [-17.5, -17.5],
+        [17.5, -17.5],
+        [-17.5, 17.5],
+        [17.5, 17.5],
       ];
       offsets.forEach(([lx, lz], i) => {
-        addProp(i, 'Concrete Pillar', lx, lz, 2.2, 7.5, 2.2, 120, 0.15, false);
+        addProp(i, 'Concrete Pillar', lx, lz, 2.4, 8.0, 2.4, 120, 0.15, false);
       });
     } else if (district === 'downtown') {
-      // 4 sliceable urban towers around a central avenue crossroad
+      // 4 sliceable skyscrapers framing a wide 24m grand boulevard intersection
       const corners = [
-        [-11.5, -11.5],
-        [11.5, -11.5],
-        [-11.5, 11.5],
-        [11.5, 11.5],
+        [-17.8, -17.8],
+        [17.8, -17.8],
+        [-17.8, 17.8],
+        [17.8, 17.8],
       ];
       corners.forEach(([lx, lz], i) => {
-        const h = 11 + Math.floor(chunkHash(cx, cz, 20 + i) * 18);
-        const w = 6.2 + chunkHash(cx, cz, 30 + i) * 2.2;
+        const h = 14 + Math.floor(chunkHash(cx, cz, 20 + i) * 20);
+        const w = 6.8 + chunkHash(cx, cz, 30 + i) * 2.4;
         addProp(i, 'City Tower', lx, lz, w, h, w, 190, 0.2, true);
       });
-      // Crimson neon billboard strip on first tower corner
-      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.25, 3.2, 1.4), this.neonMat);
-      sign.position.set(ox - 7.8, 5.2, oz - 11.5);
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.6, 1.6), this.neonMat);
+      sign.position.set(ox - 13.4, 6.2, oz - 17.8);
       group.add(sign);
     } else if (district === 'overpass') {
-      // Elevated highway viaduct running through the block + destructible piers
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(CITY_CHUNK_SIZE, 1.2, 7.5), this.concreteMat);
-      deck.position.set(ox, 8.8, oz);
+      // Spacious elevated highway viaduct + destructible piers
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(CITY_CHUNK_SIZE, 1.3, 8.2), this.concreteMat);
+      deck.position.set(ox, 10.2, oz);
       group.add(deck);
-      addProp(0, 'Overpass Pier', -10, -2.5, 2.4, 8.2, 2.4, 155, 0.2, false);
-      addProp(1, 'Overpass Pier', 10, -2.5, 2.4, 8.2, 2.4, 155, 0.2, false);
-      addProp(2, 'Overpass Pier', -10, 12, 5.5, 12, 5.5, 185, 0.2, true);
-      addProp(3, 'Overpass Pier', 10, -12, 5.5, 14, 5.5, 185, 0.2, true);
+      addProp(0, 'Overpass Pier', -15, -3.0, 2.5, 9.6, 2.5, 155, 0.2, false);
+      addProp(1, 'Overpass Pier', 15, -3.0, 2.5, 9.6, 2.5, 155, 0.2, false);
+      addProp(2, 'Overpass Pier', -16, 17.5, 6.0, 14, 6.0, 185, 0.2, true);
+      addProp(3, 'Overpass Pier', 16, -17.5, 6.0, 16, 6.0, 185, 0.2, true);
     } else {
-      // Shibuya Avenue: mid-rise buildings + streetlights
-      addProp(0, 'Office Block', -12.5, 0, 6.4, 14, 14, 190, 0.2, true);
-      addProp(1, 'Office Block', 12.5, 0, 6.4, 16, 14, 190, 0.2, true);
-      addProp(2, 'Street Kiosk', 0, -12, 3.2, 4.2, 3.2, 110, 0.1, false);
+      // Wide Shibuya Grand Avenue: flanking mid-rise office blocks + open center
+      addProp(0, 'Office Block', -18.5, 0, 7.2, 16, 16, 190, 0.2, true);
+      addProp(1, 'Office Block', 18.5, 0, 7.2, 18, 16, 190, 0.2, true);
+      addProp(2, 'Street Kiosk', 0, -18, 3.4, 4.4, 3.4, 110, 0.1, false);
     }
 
-    // Two streetlamps per chunk (no point lights per chunk to keep 60fps on mobile!)
+    // Two streetlamps per chunk along the wide sidewalk
     if (!this.headless) {
-      for (const sx of [-6.5, 6.5]) {
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 6.5, 6), this.poleMat);
-        pole.position.set(ox + sx, 3.25, oz + sx);
-        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.16, 0.3), this.lampMat);
-        lamp.position.set(ox + sx, 6.5, oz + sx);
+      for (const sx of [-10.5, 10.5]) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 7.2, 6), this.poleMat);
+        pole.position.set(ox + sx, 3.6, oz + sx);
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.18, 0.32), this.lampMat);
+        lamp.position.set(ox + sx, 7.2, oz + sx);
         group.add(pole, lamp);
       }
     }
@@ -599,6 +780,10 @@ export class InfiniteCityscape {
   public dispose(): void {
     for (const c of this.chunks.values()) this.disposeChunk(c);
     this.chunks.clear();
+    for (const r of this.looseRubble) this.looseRubbleGroup.remove(r.mesh);
+    this.looseRubble.length = 0;
+    this.looseRubbleGeo.dispose();
+    this.looseRubbleMat.dispose();
     this.roadMat.dispose();
     this.towerMat.dispose();
     this.concreteMat.dispose();
